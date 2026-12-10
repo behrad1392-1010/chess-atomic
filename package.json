@@ -1,0 +1,19 @@
+{
+  "name": "energy-chess",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Energy Chess - play chess online with friends",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "chess.js": "1.4.0",
+    "express": "4.22.3",
+    "pg": "8.23.1",
+    "ws": "8.23.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

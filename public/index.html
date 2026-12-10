@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070a10">
+  <title>انرژی اتمی Chess — شطرنج آنلاین با دوستان</title>
+  <meta name="description" content="یک اتاق بساز، کدش را برای دوستت بفرست و آنلاین شطرنج بازی کنید. با ساعت شطرنج، قوانین کامل و بدون ثبت‌نام.">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="fa_IR">
+  <meta property="og:title" content="انرژی اتمی Chess — شطرنج آنلاین با دوستان">
+  <meta property="og:description" content="یک اتاق بساز، کد شش‌رقمی‌اش را برای دوستت بفرست و همان لحظه بازی کنید.">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="انرژی اتمی Chess">
+  <meta name="twitter:description" content="شطرنج آنلاین دوستانه، بدون ثبت‌نام.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <div class="net-banner" id="netBanner" hidden>
+    <span class="spinner tiny" aria-hidden="true"></span>
+    <span>اتصال قطع شد — در حال تلاش برای وصل شدن دوباره…</span>
+  </div>
+
+  <header class="topbar">
+    <a class="brand" href="/" id="brandLink" aria-label="انرژی اتمی Chess">
+      <span class="atom" aria-hidden="true">
+        <svg viewBox="0 0 48 48" fill="none">
+          <g class="atom-orbits" stroke="currentColor" stroke-width="2">
+            <ellipse cx="24" cy="24" rx="21" ry="8.5"/>
+            <ellipse cx="24" cy="24" rx="21" ry="8.5" transform="rotate(60 24 24)"/>
+            <ellipse cx="24" cy="24" rx="21" ry="8.5" transform="rotate(120 24 24)"/>
+          </g>
+          <circle cx="24" cy="24" r="4.2" fill="currentColor"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <strong>انرژی اتمی</strong>
+        <em>chess</em>
+      </span>
+    </a>
+    <div class="top-actions">
+      <span class="live-dot" id="liveDot" hidden title="متصل"></span>
+      <button class="icon-btn" id="soundBtn" type="button" aria-label="روشن/خاموش کردن صدا" title="صدا">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path class="sound-wave" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="sound-wave" d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="app">
+    <!-- ============================================================ HOME -->
+    <section class="screen" id="screen-home">
+      <div class="hero">
+        <span class="pill"><span class="pulse-dot"></span> شطرنج آنلاین دوستانه</span>
+        <h1>با رفیقات شطرنج بازی کن،<br><span class="grad">بدون دردسر</span></h1>
+        <p>یک اتاق بساز، کد شش‌رقمی‌اش را برای دوستت بفرست؛ همان لحظه بازی شروع می‌شود. ثبت‌نام هم لازم نیست.</p>
+      </div>
+
+      <div class="panels">
+        <!-- create -->
+        <form class="card panel" id="createForm" autocomplete="off">
+          <div class="panel-head">
+            <span class="panel-icon">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+            </span>
+            <div>
+              <h2>ساخت اتاق</h2>
+              <p>تو مدیر اتاق می‌شوی و کد را به حریف می‌دهی.</p>
+            </div>
+          </div>
+
+          <label class="field">
+            <span class="label">اسم تو</span>
+            <input class="input" id="createName" name="name" type="text" maxlength="24" placeholder="مثلاً: آرش" required>
+          </label>
+
+          <fieldset class="field">
+            <legend class="label">رنگ مهره‌ها</legend>
+            <div class="segmented" id="sideChoice">
+              <label><input type="radio" name="side" value="random" checked><span>تصادفی</span></label>
+              <label><input type="radio" name="side" value="w"><span class="dot white"></span>سفید</label>
+              <label><input type="radio" name="side" value="b"><span class="dot black"></span>سیاه</label>
+            </div>
+          </fieldset>
+
+          <fieldset class="field">
+            <legend class="label">زمان بازی</legend>
+            <div class="chips" id="timeChoice">
+              <label><input type="radio" name="time" value="3+2" checked><span>۳ + ۲</span></label>
+              <label><input type="radio" name="time" value="5+0"><span>۵ دقیقه</span></label>
+              <label><input type="radio" name="time" value="10+0"><span>۱۰ دقیقه</span></label>
+              <label><input type="radio" name="time" value="15+10"><span>۱۵ + ۱۰</span></label>
+              <label><input type="radio" name="time" value="none"><span>بدون ساعت</span></label>
+            </div>
+          </fieldset>
+
+          <button class="btn primary wide" type="submit" id="createBtn">
+            ساخت اتاق و گرفتن کد
+          </button>
+        </form>
+
+        <!-- join -->
+        <form class="card panel" id="joinForm" autocomplete="off">
+          <div class="panel-head">
+            <span class="panel-icon">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/></svg>
+            </span>
+            <div>
+              <h2>ورود به اتاق</h2>
+              <p>کدی که دوستت فرستاده را وارد کن.</p>
+            </div>
+          </div>
+
+          <label class="field">
+            <span class="label">کد اتاق</span>
+            <input class="input code-input" id="joinCode" name="code" type="text" maxlength="6" placeholder="ABC234"
+                   inputmode="text" autocapitalize="characters" spellcheck="false" dir="ltr" required>
+          </label>
+
+          <label class="field">
+            <span class="label">اسم تو</span>
+            <input class="input" id="joinName" name="name" type="text" maxlength="24" placeholder="مثلاً: سارا" required>
+          </label>
+
+          <button class="btn secondary wide" type="submit" id="joinBtn">ورود به بازی</button>
+
+          <div class="hint-row">
+            <span class="hint">لینک دعوت هم کار می‌کند؛ کد داخل لینک است.</span>
+          </div>
+        </form>
+      </div>
+
+      <ul class="features">
+        <li>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          ساعت شطرنج با افزایش زمان
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+          قوانین کامل: کیش، ارتقا، آن‌پاسان
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+          فقط با لینک یا کد، بدون ثبت‌نام
+        </li>
+      </ul>
+    </section>
+
+    <!-- ============================================================ GAME -->
+    <section class="screen" id="screen-game" hidden>
+      <div class="game-layout">
+        <div class="board-col">
+          <div class="player-strip" id="stripTop">
+            <div class="avatar" id="topAvatar">؟</div>
+            <div class="player-meta">
+              <div class="player-name" id="topName">در انتظار حریف</div>
+              <div class="player-sub" id="topSub">—</div>
+              <div class="captured" id="topCaptured"></div>
+            </div>
+            <div class="clock" id="topClock">--:--</div>
+          </div>
+
+          <div class="board-wrap" id="boardWrap">
+            <div class="board" id="board" aria-label="صفحه شطرنج">
+              <div class="squares" id="squares"></div>
+              <div class="pieces" id="pieces"></div>
+              <div class="board-badge" id="boardBadge" hidden></div>
+            </div>
+
+            <!-- waiting -->
+            <div class="board-overlay" id="waitOverlay" hidden>
+              <div class="overlay-card">
+                <div class="wait-orb"><span class="spinner"></span></div>
+                <h3>اتاق آماده است!</h3>
+                <p>این کد را برای رفیقت بفرست:</p>
+                <button class="code-big" id="waitCode" type="button" title="کپی کد">------</button>
+                <div class="overlay-actions">
+                  <button class="btn primary" id="waitCopy" type="button">کپی لینک دعوت</button>
+                  <button class="btn ghost" id="waitCancel" type="button">لغو اتاق</button>
+                </div>
+                <p class="wait-note"><span class="pulse-dot"></span> در انتظار ورود حریف…</p>
+              </div>
+            </div>
+
+            <!-- result -->
+            <div class="board-overlay" id="resultOverlay" hidden>
+              <div class="overlay-card result-card">
+                <div class="result-emoji" id="resultEmoji">🏆</div>
+                <h3 id="resultTitle">پایان بازی</h3>
+                <p id="resultReason">—</p>
+                <div class="result-score" id="resultScore">1-0</div>
+                <div class="overlay-actions">
+                  <button class="btn primary" id="newGameBtn" type="button">بازگشت به خانه</button>
+                  <button class="btn ghost" id="copyPgnResult" type="button">کپی PGN</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- promotion -->
+            <div class="board-overlay" id="promoOverlay" hidden>
+              <div class="overlay-card promo-card">
+                <h3>ارتقای مهره</h3>
+                <p>مهره‌ای که می‌خواهی انتخاب کن:</p>
+                <div class="promo-pieces" id="promoPieces"></div>
+                <button class="btn ghost" id="promoCancel" type="button">انصراف</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="player-strip" id="stripBottom">
+            <div class="avatar" id="bottomAvatar">؟</div>
+            <div class="player-meta">
+              <div class="player-name" id="bottomName">شما</div>
+              <div class="player-sub" id="bottomSub">—</div>
+              <div class="captured" id="bottomCaptured"></div>
+            </div>
+            <div class="clock" id="bottomClock">--:--</div>
+          </div>
+
+          <div class="board-tools">
+            <button class="tool-btn" id="flipBtn" type="button" title="چرخش صفحه">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 6h18"/><path d="M7 22l-4-4 4-4"/><path d="M21 18H3"/></svg>
+              چرخش
+            </button>
+            <button class="tool-btn" id="pgnBtn" type="button" title="کپی حرکت‌ها">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              کپی PGN
+            </button>
+            <button class="tool-btn" id="soundBtn2" type="button" title="صدا">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+              صدا
+            </button>
+          </div>
+        </div>
+
+        <aside class="side-col">
+          <section class="card room-card">
+            <div class="card-head">
+              <span>اتاق</span>
+              <span class="tag" id="roomStateTag">در انتظار</span>
+            </div>
+            <div class="code-row">
+              <span class="code" id="roomCode">——</span>
+              <button class="icon-btn small" id="copyCodeBtn" type="button" title="کپی کد">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </div>
+            <div class="room-meta">
+              <span id="tcLabel">—</span>
+              <span class="dot-sep"></span>
+              <span id="sideLabel">—</span>
+            </div>
+            <button class="btn ghost wide small-btn" id="shareBtn" type="button">ارسال لینک دعوت</button>
+          </section>
+
+          <section class="card moves-card">
+            <div class="card-head">
+              <span>حرکت‌ها</span>
+              <span class="move-count" id="moveCount">۰ حرکت</span>
+            </div>
+            <div class="moves" id="moveList">
+              <div class="moves-empty">هنوز حرکتی انجام نشده</div>
+            </div>
+          </section>
+
+          <section class="card actions-card">
+            <div class="card-head"><span>کنترل بازی</span></div>
+            <div class="action-grid">
+              <button class="btn ghost small-btn" id="drawBtn" type="button">پیشنهاد مساوی</button>
+              <button class="btn danger-ghost small-btn" id="resignBtn" type="button">تسلیم</button>
+            </div>
+            <button class="link-btn" id="leaveBtn" type="button">خروج از اتاق</button>
+          </section>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <!-- draw offer -->
+  <div class="modal" id="drawModal" hidden>
+    <div class="modal-card">
+      <div class="modal-icon">🤝</div>
+      <h3>پیشنهاد مساوی</h3>
+      <p id="drawModalText">حریف پیشنهاد مساوی داده است. قبول می‌کنی؟</p>
+      <div class="modal-actions">
+        <button class="btn primary" id="drawAccept" type="button">قبول</button>
+        <button class="btn ghost" id="drawDecline" type="button">رد</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <footer class="site-footer">
+    <span>انرژی اتمی Chess</span>
+    <span class="dot-sep"></span>
+    <span>ساخته‌شده برای بازی با رفیق‌ها</span>
+    <span class="dot-sep"></span>
+    <a href="https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces/Standard" target="_blank" rel="noopener"
+       title="Chess pieces: Cburnett, CC BY-SA 3.0">مهره‌ها: Cburnett</a>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

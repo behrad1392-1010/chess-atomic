@@ -1,0 +1,715 @@
+'use strict';
+
+const express = require('express');
+const http = require('http');
+const path = require('path');
+const crypto = require('crypto');
+const { WebSocketServer } = require('ws');
+const { Chess } = require('chess.js');
+const { createStore } = require('./store');
+
+const app = express();
+const server = http.createServer(app);
+const PORT = process.env.PORT || 3000;
+const store = createStore(process.env.DATABASE_URL);
+
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+app.use(express.json({ limit: '16kb' }));
+app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
+
+app.get('/healthz', (req, res) =>
+  res.json({
+    ok: true,
+    rooms: rooms.size,
+    db: store.ready ? 'up' : store.enabled ? 'down' : 'off',
+  })
+);
+app.get('/r/:code', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8 * 1024 });
+
+/* ---------------------------------------------------------------- helpers */
+
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const TIME_CONTROLS = {
+  none: { initial: 0, increment: 0 },
+  '3+2': { initial: 3 * 60_000, increment: 2_000 },
+  '5+0': { initial: 5 * 60_000, increment: 0 },
+  '10+0': { initial: 10 * 60_000, increment: 0 },
+  '15+10': { initial: 15 * 60_000, increment: 10_000 },
+};
+const ROOM_TTL = 6 * 60 * 60 * 1000; // hard limit for any room
+const WAITING_TTL = 45 * 60 * 1000; // room never started
+const IDLE_TTL = 15 * 60 * 1000; // both players gone
+
+/** @type {Map<string, Room>} */
+const rooms = new Map();
+/** @type {Map<WebSocket, Client>} */
+const clients = new Map();
+
+function dropRoom(code) {
+  if (rooms.delete(code)) store.remove(code);
+}
+
+function makeCode() {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    let code = '';
+    for (let i = 0; i < 6; i++) code += CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)];
+    if (!rooms.has(code)) return code;
+  }
+  throw new Error('no code available');
+}
+
+function token() {
+  return crypto.randomBytes(24).toString('base64url');
+}
+
+function cleanName(raw) {
+  const name =
+    typeof raw === 'string'
+      ? raw.replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim()
+      : '';
+  return [...name].slice(0, 24).join('') || 'مهمان';
+}
+
+function createPlayer(name) {
+  return { name, token: token(), socket: null, connected: false };
+}
+
+function newRoom(host, side, timeKey) {
+  const room = {
+    code: makeCode(),
+    game: new Chess(),
+    status: 'waiting',
+    createdAt: Date.now(),
+    startedAt: null,
+    finishedAt: null,
+    timeKey,
+    timeControl: TIME_CONTROLS[timeKey],
+    players: { w: null, b: null },
+    clock: { w: 0, b: 0, lastTick: 0 },
+    pendingDraw: null,
+    result: null,
+    lastMove: null,
+    moves: [],
+    idleSince: null,
+  };
+  room.players[side] = host;
+  room.clock.w = room.timeControl.initial;
+  room.clock.b = room.timeControl.initial;
+
+  if (room.timeControl.initial === 0) room.clock.lastTick = 0;
+  return room;
+}
+
+/* ---------------------------------------------------------- persistence */
+
+// Everything needed to rebuild a room after a restart. Socket objects are
+// intentionally left out: players simply come back as "disconnected".
+function serializeRoom(room) {
+  return {
+    v: 1,
+    code: room.code,
+    status: room.status,
+    createdAt: room.createdAt,
+    startedAt: room.startedAt,
+    finishedAt: room.finishedAt,
+    timeKey: room.timeKey,
+    players: {
+      w: room.players.w ? { name: room.players.w.name, token: room.players.w.token } : null,
+      b: room.players.b ? { name: room.players.b.name, token: room.players.b.token } : null,
+    },
+    clock: { w: room.clock.w, b: room.clock.b, lastTick: room.clock.lastTick },
+    pendingDraw: room.pendingDraw,
+    result: room.result,
+    lastMove: room.lastMove,
+    moves: room.moves,
+  };
+}
+
+function restorePlayer(raw) {
+  if (!raw) return null;
+  if (typeof raw !== 'object') return undefined;
+  const name = cleanName(raw.name);
+  if (typeof raw.token !== 'string' || raw.token.length < 10) return undefined;
+  return { name, token: raw.token, socket: null, connected: false };
+}
+
+/** @returns {object|null} a live room, or null when the row is unusable/expired */
+function hydrateRoom(raw) {
+  if (!raw || typeof raw !== 'object' || raw.v !== 1) return null;
+  if (typeof raw.code !== 'string' || !/^[A-Z0-9]{6}$/.test(raw.code)) return null;
+  if (!Object.prototype.hasOwnProperty.call(TIME_CONTROLS, raw.timeKey)) return null;
+  if (!['waiting', 'playing', 'finished'].includes(raw.status)) return null;
+  if (!Array.isArray(raw.moves)) return null;
+
+  const game = new Chess();
+  try {
+    for (const m of raw.moves) {
+      if (!m || typeof m.san !== 'string') return null;
+      game.move(m.san);
+    }
+  } catch {
+    return null;
+  }
+
+  const w = restorePlayer(raw.players && raw.players.w);
+  const b = restorePlayer(raw.players && raw.players.b);
+  if (w === undefined || b === undefined) return null;
+  if (raw.status !== 'waiting' && (!w || !b)) return null;
+
+  const initial = TIME_CONTROLS[raw.timeKey].initial;
+  const num = (v, fallback) => (Number.isFinite(v) && v >= 0 ? v : fallback);
+  const clock = {
+    w: num(raw.clock && raw.clock.w, initial),
+    b: num(raw.clock && raw.clock.b, initial),
+    lastTick: num(raw.clock && raw.clock.lastTick, 0),
+  };
+
+  const room = {
+    code: raw.code,
+    game,
+    status: raw.status,
+    createdAt: num(raw.createdAt, Date.now()),
+    startedAt: Number.isFinite(raw.startedAt) ? raw.startedAt : null,
+    finishedAt: Number.isFinite(raw.finishedAt) ? raw.finishedAt : null,
+    timeKey: raw.timeKey,
+    timeControl: TIME_CONTROLS[raw.timeKey],
+    players: { w, b },
+    clock,
+    pendingDraw: raw.pendingDraw === 'w' || raw.pendingDraw === 'b' ? raw.pendingDraw : null,
+    result: raw.result && typeof raw.result === 'object' ? raw.result : null,
+    lastMove: raw.lastMove && typeof raw.lastMove === 'object' ? raw.lastMove : null,
+    moves: raw.moves.map((m) => ({
+      san: m.san,
+      from: m.from,
+      to: m.to,
+      color: m.color,
+      piece: m.piece,
+      captured: m.captured || null,
+      flags: m.flags,
+    })),
+    idleSince: null,
+  };
+
+  const now = Date.now();
+  if (now - room.createdAt > ROOM_TTL) return null;
+
+  // charge the time that passed while the server was asleep/restarting
+  if (room.status === 'playing' && initial && room.clock.lastTick) {
+    const turn = game.turn();
+    const elapsed = Math.max(0, now - room.clock.lastTick);
+    room.clock[turn] = Math.max(0, room.clock[turn] - elapsed);
+    room.clock.lastTick = now;
+  }
+  return room;
+}
+
+function seatOf(room, player) {
+  if (!player) return null;
+  if (room.players.w === player) return 'w';
+  if (room.players.b === player) return 'b';
+  return null;
+}
+
+function remaining(room, side, now = Date.now()) {
+  const c = room.clock;
+  if (!room.timeControl.initial) return 0;
+  let ms = c[side];
+  if (room.status === 'playing' && room.game.turn() === side && c.lastTick) {
+    ms -= now - c.lastTick;
+  }
+  return Math.max(0, ms);
+}
+
+function clocksSnapshot(room, now = Date.now()) {
+  if (!room.timeControl.initial) return null;
+  return { w: remaining(room, 'w', now), b: remaining(room, 'b', now), turn: room.game.turn() };
+}
+
+function publicState(room, viewer) {
+  const now = Date.now();
+  const playerInfo = (side) => {
+    const p = room.players[side];
+    return p
+      ? { name: p.name, connected: p.connected, joined: true }
+      : { name: null, connected: false, joined: false };
+  };
+  return {
+    code: room.code,
+    status: room.status,
+    fen: room.game.fen(),
+    turn: room.game.turn(),
+    inCheck: room.game.isCheck(),
+    players: { w: playerInfo('w'), b: playerInfo('b') },
+    you: viewer ? seatOf(room, viewer) : null,
+    timeKey: room.timeKey,
+    timeControl: room.timeControl,
+    clocks: clocksSnapshot(room, now),
+    pendingDraw: room.pendingDraw,
+    result: room.result,
+    lastMove: room.lastMove,
+    moves: room.moves,
+    moveNumber: room.game.moveNumber(),
+  };
+}
+
+function send(socket, payload) {
+  if (socket && socket.readyState === 1) {
+    socket.send(JSON.stringify(payload));
+  }
+}
+
+function broadcast(room) {
+  for (const side of ['w', 'b']) {
+    const p = room.players[side];
+    if (p && p.socket) send(p.socket, { type: 'state', state: publicState(room, p) });
+  }
+  store.save(room.code, serializeRoom(room));
+}
+
+function broadcastClocks(room) {
+  const clocks = clocksSnapshot(room);
+  if (!clocks) return;
+  for (const side of ['w', 'b']) {
+    const p = room.players[side];
+    if (p && p.socket) send(p.socket, { type: 'clocks', clocks, status: room.status });
+  }
+}
+
+function fail(code, message) {
+  return { type: 'error', code, message };
+}
+
+/* ------------------------------------------------------------- game logic */
+
+function finish(room, result) {
+  if (room.status === 'finished') return;
+  const now = Date.now();
+  const frozen = room.timeControl.initial
+    ? { w: remaining(room, 'w', now), b: remaining(room, 'b', now) }
+    : null;
+
+  room.status = 'finished';
+  room.finishedAt = now;
+  room.result = {
+    result: result.result,
+    winner: result.winner || null,
+    reason: result.reason,
+  };
+  room.pendingDraw = null;
+  room.clock.lastTick = 0;
+
+  if (frozen) {
+    if (result.reason === 'timeout' && result.winner) {
+      frozen[result.winner === 'w' ? 'b' : 'w'] = 0;
+    }
+    room.clock.w = frozen.w;
+    room.clock.b = frozen.b;
+  }
+  broadcast(room);
+  store.save(room.code, serializeRoom(room), true);
+}
+
+function checkGameOver(room) {
+  const g = room.game;
+  const turn = g.turn();
+  const opponent = turn === 'w' ? 'b' : 'w';
+
+  if (g.isCheckmate()) {
+    finish(room, { result: turn === 'w' ? '0-1' : '1-0', winner: opponent, reason: 'checkmate' });
+    return true;
+  }
+  if (g.isStalemate()) {
+    finish(room, { result: '1/2-1/2', reason: 'stalemate' });
+    return true;
+  }
+  if (g.isInsufficientMaterial()) {
+    finish(room, { result: '1/2-1/2', reason: 'insufficient' });
+    return true;
+  }
+  if (g.isThreefoldRepetition()) {
+    finish(room, { result: '1/2-1/2', reason: 'repetition' });
+    return true;
+  }
+  if (g.isDraw()) {
+    finish(room, { result: '1/2-1/2', reason: 'fifty' });
+    return true;
+  }
+  return false;
+}
+
+function applyMove(room, seat, msg) {
+  if (room.status !== 'playing') throw new Error('بازی در جریان نیست');
+  if (room.game.turn() !== seat) throw new Error('نوبت شما نیست');
+  if (room.timeControl.initial) {
+    if (remaining(room, seat) <= 0) throw new Error('زمان شما تمام شده است');
+  }
+
+  const from = typeof msg.from === 'string' ? msg.from.toLowerCase() : '';
+  const to = typeof msg.to === 'string' ? msg.to.toLowerCase() : '';
+  const promotion = ['q', 'r', 'b', 'n'].includes(msg.promotion) ? msg.promotion : undefined;
+  if (!/^[a-h][1-8]$/.test(from) || !/^[a-h][1-8]$/.test(to)) throw new Error('حرکت نامعتبر');
+
+  let move;
+  try {
+    move = room.game.move({ from, to, promotion });
+  } catch {
+    throw new Error('این حرکت قانونی نیست');
+  }
+  if (!move) throw new Error('این حرکت قانونی نیست');
+
+  if (room.timeControl.initial) {
+    const now = Date.now();
+    room.clock[seat] = Math.max(0, room.clock[seat] - (now - room.clock.lastTick));
+    room.clock[seat] += room.timeControl.increment;
+    room.clock.lastTick = now;
+  }
+
+  room.lastMove = { from: move.from, to: move.to };
+  room.pendingDraw = null;
+  room.moves.push({
+    san: move.san,
+    from: move.from,
+    to: move.to,
+    color: move.color,
+    piece: move.piece,
+    captured: move.captured || null,
+    flags: move.flags,
+  });
+
+  const over = checkGameOver(room);
+  if (!over) broadcast(room);
+}
+
+/* ------------------------------------------------------------------- ws */
+
+wss.on('connection', (socket, req) => {
+  const client = {
+    socket,
+    room: null,
+    player: null,
+    seat: null,
+    alive: true,
+    bucket: 30,
+    bucketAt: Date.now(),
+  };
+  clients.set(socket, client);
+
+  socket.on('pong', () => {
+    client.alive = true;
+  });
+
+  socket.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg.type !== 'string') return;
+
+    // simple rate limit: 30 messages per 5 seconds
+    const now = Date.now();
+    if (now - client.bucketAt > 5000) {
+      client.bucket = 30;
+      client.bucketAt = now;
+    }
+    client.bucket -= 1;
+    if (client.bucket < 0) {
+      send(socket, fail('rate', 'کمی آرام‌تر! تعداد درخواست‌ها زیاد است.'));
+      return;
+    }
+
+    try {
+      handleMessage(client, msg);
+    } catch (err) {
+      send(socket, fail('error', err.message || 'خطای غیرمنتظره'));
+    }
+  });
+
+  socket.on('close', () => {
+    clients.delete(socket);
+    const room = client.room;
+    const player = client.player;
+    if (!room || !player) return;
+    // ignore a socket that has already been replaced by a reconnect
+    if (player.socket !== socket) return;
+    player.socket = null;
+    player.connected = false;
+    if (room.status !== 'finished') {
+      const anyone = ['w', 'b'].some((s) => room.players[s] && room.players[s].connected);
+      if (!anyone) room.idleSince = Date.now();
+      broadcast(room);
+    }
+  });
+
+  socket.on('error', () => {});
+});
+
+function handleMessage(client, msg) {
+  const { socket } = client;
+
+  switch (msg.type) {
+    case 'create': {
+      if (client.room) throw new Error('شما در یک اتاق هستید');
+      const timeKey = Object.prototype.hasOwnProperty.call(TIME_CONTROLS, msg.timeKey) ? msg.timeKey : '5+0';
+      const side = msg.side === 'w' || msg.side === 'b' ? msg.side : crypto.randomInt(2) ? 'w' : 'b';
+      const player = createPlayer(cleanName(msg.name));
+      const room = newRoom(player, side, timeKey);
+      rooms.set(room.code, room);
+      attach(client, room, player, side);
+      send(socket, { type: 'created', code: room.code, token: player.token, side });
+      broadcast(room);
+      break;
+    }
+
+    case 'join': {
+      if (client.room) throw new Error('شما در یک اتاق هستید');
+      const code = String(msg.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+      const room = rooms.get(code);
+      if (!room) throw new Error('اتاقی با این کد پیدا نشد');
+      const free = ['w', 'b'].find((s) => !room.players[s]);
+      if (!free) throw new Error('این اتاق پر است');
+      if (room.status !== 'waiting') throw new Error('این بازی شروع شده است');
+      const host = room.players.w || room.players.b;
+      if (host && !host.connected) throw new Error('میزبان آنلاین نیست؛ کمی بعد دوباره تلاش کن');
+
+      const player = createPlayer(cleanName(msg.name));
+      room.players[free] = player;
+      attach(client, room, player, free);
+      startGame(room);
+      send(socket, { type: 'joined', code: room.code, token: player.token, side: free });
+      broadcast(room);
+      break;
+    }
+
+    case 'reconnect': {
+      const code = String(msg.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+      const room = rooms.get(code);
+      if (!room) throw new Error('اتاق پیدا نشد یا بسته شده است');
+      const found = ['w', 'b'].find((s) => room.players[s] && room.players[s].token === msg.token);
+      if (!found) throw new Error('دسترسی به این اتاق ندارید');
+      const player = room.players[found];
+      if (player.socket && player.socket !== socket) {
+        try {
+          player.socket.close(4000, 'replaced');
+        } catch {}
+      }
+      attach(client, room, player, found);
+      send(socket, { type: 'joined', code: room.code, token: player.token, side: found, reconnected: true });
+      broadcast(room);
+      break;
+    }
+
+    case 'move': {
+      const { room, seat } = requireRoom(client);
+      applyMove(room, seat, msg);
+      break;
+    }
+
+    case 'resign': {
+      const { room, seat } = requireRoom(client);
+      if (room.status !== 'playing') throw new Error('بازی در جریان نیست');
+      const winner = seat === 'w' ? 'b' : 'w';
+      finish(room, { result: seat === 'w' ? '0-1' : '1-0', winner, reason: 'resign' });
+      break;
+    }
+
+    case 'draw-offer': {
+      const { room, seat } = requireRoom(client);
+      if (room.status !== 'playing') throw new Error('بازی در جریان نیست');
+      if (room.pendingDraw && room.pendingDraw !== seat) throw new Error('شما یک پیشنهاد باز دارید');
+      if (room.pendingDraw === seat) break;
+      room.pendingDraw = seat;
+      broadcast(room);
+      break;
+    }
+
+    case 'draw-response': {
+      const { room, seat } = requireRoom(client);
+      if (room.status !== 'playing' || !room.pendingDraw) throw new Error('پیشنهاد مساوی وجود ندارد');
+      if (room.pendingDraw === seat) throw new Error('منتظر پاسخ حریف باشید');
+      const accepted = msg.accept === true;
+      room.pendingDraw = null;
+      if (accepted) finish(room, { result: '1/2-1/2', reason: 'agreement' });
+      else broadcast(room);
+      break;
+    }
+
+    case 'cancel': {
+      const { room } = requireRoom(client);
+      if (room.status !== 'waiting') throw new Error('بازی شروع شده است');
+      dropRoom(room.code);
+      client.room = null;
+      send(socket, { type: 'cancelled' });
+      break;
+    }
+
+    case 'leave': {
+      const room = client.room;
+      if (!room) break;
+      const player = client.player;
+      if (room.status === 'waiting') {
+        dropRoom(room.code);
+      } else if (room.status === 'playing' && player) {
+        // walking out mid-game counts as a resignation
+        const winner = client.seat === 'w' ? 'b' : 'w';
+        finish(room, { result: client.seat === 'w' ? '0-1' : '1-0', winner, reason: 'resign' });
+      } else if (player) {
+        if (player.socket === socket) {
+          player.socket = null;
+          player.connected = false;
+        }
+        broadcast(room);
+      }
+      client.room = null;
+      client.player = null;
+      client.seat = null;
+      break;
+    }
+
+    case 'ping':
+      send(socket, { type: 'pong', at: Date.now() });
+      break;
+
+    default:
+      break;
+  }
+}
+
+function attach(client, room, player, seat) {
+  client.room = room;
+  client.player = player;
+  client.seat = seat;
+  player.socket = client.socket;
+  player.connected = true;
+  room.idleSince = null;
+}
+
+function startGame(room) {
+  room.status = 'playing';
+  room.startedAt = Date.now();
+  room.clock.lastTick = room.timeControl.initial ? Date.now() : 0;
+  room.moves = [];
+  room.lastMove = null;
+  room.result = null;
+  room.pendingDraw = null;
+}
+
+function requireRoom(client) {
+  if (!client.room || !client.player || !client.seat) throw new Error('ابتدا وارد یک اتاق شوید');
+  return { room: client.room, seat: client.seat };
+}
+
+/* --------------------------------------------------------------- timers */
+
+// clock ticks
+setInterval(() => {
+  for (const room of rooms.values()) {
+    if (room.status !== 'playing' || !room.timeControl.initial || !room.clock.lastTick) continue;
+    const turn = room.game.turn();
+    if (remaining(room, turn) <= 0) {
+      room.clock[turn] = 0;
+      const opponent = turn === 'w' ? 'b' : 'w';
+      if (room.game.isInsufficientMaterial()) {
+        finish(room, { result: '1/2-1/2', reason: 'timeout-insufficient' });
+      } else {
+        finish(room, { result: opponent === 'w' ? '1-0' : '0-1', winner: opponent, reason: 'timeout' });
+      }
+    } else {
+      broadcastClocks(room);
+    }
+  }
+}, 1000);
+
+// heartbeat
+setInterval(() => {
+  for (const [socket, client] of clients) {
+    if (!client.alive) {
+      try {
+        socket.terminate();
+      } catch {}
+      continue;
+    }
+    client.alive = false;
+    try {
+      socket.ping();
+    } catch {}
+  }
+}, 30_000);
+
+// room cleanup
+setInterval(() => {
+  const now = Date.now();
+  for (const [code, room] of rooms) {
+    const anyoneConnected = ['w', 'b'].some((s) => room.players[s] && room.players[s].connected);
+    if (anyoneConnected) {
+      room.idleSince = null;
+      continue;
+    }
+    if (room.status === 'waiting' && now - room.createdAt > WAITING_TTL) {
+      dropRoom(code);
+      continue;
+    }
+    if (room.status === 'playing' && !room.idleSince) {
+      room.idleSince = now;
+    }
+    if (room.status === 'finished' && !room.idleSince) room.idleSince = now;
+    if (room.idleSince && now - room.idleSince > IDLE_TTL) {
+      dropRoom(code);
+      continue;
+    }
+    if (now - room.createdAt > ROOM_TTL) dropRoom(code);
+  }
+}, 60_000);
+
+// keep the database tidy even when the process was down for a while
+setInterval(() => void store.prune(), 10 * 60_000);
+
+async function boot() {
+  let restored = 0;
+  try {
+    const rows = await store.init();
+    for (const row of rows) {
+      const room = hydrateRoom(row.data);
+      if (!room) {
+        store.remove(row.code);
+        continue;
+      }
+      if (!rooms.has(room.code)) {
+        rooms.set(room.code, room);
+        restored++;
+      }
+    }
+  } catch (err) {
+    console.error('[server] startup restore failed:', err.message);
+  }
+  if (restored) console.log(`[server] restored ${restored} room(s) from the database`);
+
+  server.listen(PORT, () => {
+    console.log(`Energy Chess listening on http://localhost:${PORT}`);
+  });
+}
+
+boot();
+
+// Render sends SIGTERM before restarting/redeploying the container.
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[server] ${signal}: saving rooms before exit…`);
+  const force = setTimeout(() => process.exit(0), 8000);
+  force.unref();
+  await store.close();
+  process.exit(0);
+}
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
