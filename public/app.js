@@ -86,6 +86,8 @@ const ui = {
   pgnBtn: $('#pgnBtn'),
 
   activeRooms: $('#activeRooms'),
+  liveGames: $('#liveGames'),
+  refreshLiveBtn: $('#refreshLiveBtn'),
   recentGames: $('#recentGames'),
   refreshRoomsBtn: $('#refreshRoomsBtn'),
   refreshGamesBtn: $('#refreshGamesBtn'),
@@ -144,6 +146,8 @@ const S = {
   session: loadSession(),
   resume: false,
   inRoom: false,
+  watchOnly: false,
+  watchCode: null,
   awaitingReconnect: false,
   pendingActions: [],
   retry: 0,
@@ -974,13 +978,13 @@ function renderControls(state) {
   const iOffered = state.pendingDraw === S.side;
   const opponentOffered = state.pendingDraw && state.pendingDraw !== S.side;
 
-  ui.drawBtn.disabled = !playing || iOffered || opponentOffered;
+  ui.drawBtn.disabled = !playing || !S.side || iOffered || opponentOffered;
   ui.drawBtn.textContent = iOffered
     ? 'در انتظار پاسخ…'
     : opponentOffered
       ? 'پیشنهاد مساوی حریف'
       : 'پیشنهاد مساوی';
-  ui.resignBtn.disabled = !playing;
+  ui.resignBtn.disabled = !playing || !S.side;
   ui.pgnBtn.disabled = !state.moves.length;
 }
 
@@ -1065,6 +1069,8 @@ function showGame() {
 
 function goHome(clearSession = false) {
   S.inRoom = false;
+  S.watchOnly = false;
+  S.watchCode = null;
   S.room = null;
   S.selected = null;
   S.targets.clear();
@@ -1165,6 +1171,59 @@ function renderActiveRooms(list) {
     frag.appendChild(row);
   }
   box.replaceChildren(frag);
+}
+
+let liveGamesInFlight = false;
+
+async function loadLiveGames() {
+  if (liveGamesInFlight) return;
+  liveGamesInFlight = true;
+  try {
+    const res = await fetch('/api/live-games', { cache: 'no-store' });
+    if (!res.ok) throw new Error('http ' + res.status);
+    const data = await res.json();
+    renderLiveGames(Array.isArray(data.games) ? data.games : []);
+  } catch {
+    ui.liveGames.replaceChildren(mk('div', 'lobby-empty err', 'دریافت مسابقه‌های زنده ممکن نشد.'));
+  } finally { liveGamesInFlight = false; }
+}
+
+function renderLiveGames(list) {
+  if (!list.length) {
+    ui.liveGames.replaceChildren(mk('div', 'lobby-empty', 'در حال حاضر مسابقه‌ای در جریان نیست.'));
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const g of list) {
+    const row = mk('div', 'lobby-item');
+    const main = mk('div', 'li-main');
+    const clocks = g.clocks ? ` · ${formatClock(g.clocks.w)} – ${formatClock(g.clocks.b)}` : '';
+    main.append(
+      mk('div', 'li-title', `${g.white}  مقابل  ${g.black}`),
+      mk('div', 'li-sub', `${TC_LABEL[g.timeKey] || 'بدون ساعت'} · حرکت ${g.moveNumber || 1}${clocks}`)
+    );
+    const watch = mk('button', 'btn secondary tiny', 'تماشا');
+    watch.type = 'button';
+    watch.addEventListener('click', () => watchLiveGame(g.code));
+    row.append(main, mk('span', 'li-code', g.code), watch);
+    frag.appendChild(row);
+  }
+  ui.liveGames.replaceChildren(frag);
+}
+
+function watchLiveGame(code) {
+  if (S.inRoom) { toast('ابتدا از بازی فعلی خارج شو.', true); return; }
+  S.watchOnly = true;
+  S.watchCode = code;
+  S.inRoom = true;
+  S.side = null;
+  connect();
+  if (S.connected) wsSend({ type: 'watch', code });
+}
+
+function formatClock(ms) {
+  const total = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
 async function loadRecentGames() {
@@ -1411,7 +1470,9 @@ function connect() {
     const queued = S.pendingActions.splice(0);
     for (const msg of queued) ws.send(JSON.stringify(msg));
 
-    if (!queued.length && S.resume && S.session) {
+    if (S.watchOnly && S.watchCode) {
+      ws.send(JSON.stringify({ type: 'watch', code: S.watchCode }));
+    } else if (!queued.length && S.resume && S.session) {
       S.awaitingReconnect = true;
       ws.send(JSON.stringify({ type: 'reconnect', code: S.session.code, token: S.session.token }));
     }
@@ -1493,6 +1554,15 @@ function onMessage(msg) {
       if (msg.reconnected) toast('به بازی برگشتی.');
       break;
     }
+
+    case 'watched':
+      S.watchOnly = true;
+      S.watchCode = msg.code;
+      S.inRoom = true;
+      S.side = null;
+      showGame();
+      toast('در حال تماشای زنده مسابقه');
+      break;
 
     case 'state':
       applyState(msg.state);
@@ -1623,6 +1693,9 @@ function bindEvents() {
 
   // lobby
   ui.refreshRoomsBtn.addEventListener('click', () => void loadActiveRooms());
+  ui.refreshLiveBtn.addEventListener('click', () => void loadLiveGames());
+  void loadLiveGames();
+  setInterval(() => { if (!document.hidden) void loadLiveGames(); }, 5000);
   ui.refreshGamesBtn.addEventListener('click', () => void loadRecentGames());
 
   // replay viewer
@@ -1668,7 +1741,7 @@ function bindEvents() {
   });
 
   ui.leaveBtn.addEventListener('click', () => {
-    if (S.room?.status === 'playing' && !confirm('از بازی خارج می‌شوی؟ در این صورت بازی را واگذار می‌کنی. مطمئنی؟')) return;
+    if (!S.watchOnly && S.room?.status === 'playing' && !confirm('از بازی خارج می‌شوی؟ در این صورت بازی را واگذار می‌کنی. مطمئنی؟')) return;
     leaveRoom();
   });
 
@@ -1678,7 +1751,7 @@ function bindEvents() {
   ui.brandLink.addEventListener('click', (e) => {
     if (!S.inRoom) return;
     e.preventDefault();
-    if (S.room?.status === 'playing' && !confirm('از بازی خارج می‌شوی؟ در این صورت بازی را واگذار می‌کنی.')) return;
+    if (!S.watchOnly && S.room?.status === 'playing' && !confirm('از بازی خارج می‌شوی؟ در این صورت بازی را واگذار می‌کنی.')) return;
     leaveRoom();
   });
 
@@ -1808,7 +1881,7 @@ async function copyPgn() {
 }
 
 function leaveRoom() {
-  wsSend({ type: 'leave' });
+  if (S.inRoom && S.connected) wsSend({ type: 'leave' });
   goHome(true);
 }
 

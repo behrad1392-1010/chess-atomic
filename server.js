@@ -36,6 +36,26 @@ app.get('/r/:code', (req, res) => res.sendFile(path.join(__dirname, 'public', 'i
 /* ------------------------------------------------------------- public api */
 
 // rooms that are waiting for a second player right now
+app.get('/api/live-games', (req, res) => {
+  const list = [];
+  for (const room of rooms.values()) {
+    if (room.status !== 'playing') continue;
+    list.push({
+      code: room.code,
+      white: room.players.w?.name || 'سفید',
+      black: room.players.b?.name || 'سیاه',
+      timeKey: room.timeKey,
+      clocks: clocksSnapshot(room),
+      turn: room.game.turn(),
+      moveNumber: room.game.moveNumber(),
+      startedAt: room.startedAt,
+    });
+  }
+  list.sort((a, b) => b.startedAt - a.startedAt);
+  res.set('Cache-Control', 'no-store');
+  res.json({ games: list.slice(0, 30) });
+});
+
 app.get('/api/rooms', (req, res) => {
   const now = Date.now();
   const list = [];
@@ -111,6 +131,7 @@ const ANNOTATIONS = new Set(['!!', '!', '?!', '?', '×', '!?', '??', '★']);
 const rooms = new Map();
 /** @type {Map<WebSocket, Client>} */
 const clients = new Map();
+const spectators = new Map();
 
 function dropRoom(code) {
   if (rooms.delete(code)) store.remove(code);
@@ -334,6 +355,9 @@ function broadcast(room) {
     const p = room.players[side];
     if (p && p.socket) send(p.socket, { type: 'state', state: publicState(room, p) });
   }
+  for (const watcher of spectators.get(room.code) || []) {
+    send(watcher, { type: 'state', state: publicState(room, null) });
+  }
   store.save(room.code, serializeRoom(room));
 }
 
@@ -343,6 +367,9 @@ function broadcastClocks(room) {
   for (const side of ['w', 'b']) {
     const p = room.players[side];
     if (p && p.socket) send(p.socket, { type: 'clocks', clocks, status: room.status });
+  }
+  for (const watcher of spectators.get(room.code) || []) {
+    send(watcher, { type: 'clocks', clocks, status: room.status });
   }
 }
 
@@ -533,6 +560,11 @@ wss.on('connection', (socket, req) => {
     clients.delete(socket);
     const room = client.room;
     const player = client.player;
+    if (client.watchRoom) {
+      const set = spectators.get(client.watchRoom.code);
+      if (set) { set.delete(socket); if (!set.size) spectators.delete(client.watchRoom.code); }
+      return;
+    }
     if (!room || !player) return;
     // ignore a socket that has already been replaced by a reconnect
     if (player.socket !== socket) return;
@@ -552,6 +584,20 @@ function handleMessage(client, msg) {
   const { socket } = client;
 
   switch (msg.type) {
+    case 'watch': {
+      if (client.room || client.watchRoom) throw new Error('ابتدا از بازی فعلی خارج شوید');
+      const code = String(msg.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+      const room = rooms.get(code);
+      if (!room || room.status !== 'playing') throw new Error('این مسابقه دیگر در حال انجام نیست');
+      client.room = room;
+      client.watchRoom = room;
+      if (!spectators.has(code)) spectators.set(code, new Set());
+      spectators.get(code).add(socket);
+      send(socket, { type: 'watched', code });
+      send(socket, { type: 'state', state: publicState(room, null) });
+      break;
+    }
+
     case 'create': {
       if (client.room) throw new Error('شما در یک اتاق هستید');
       const timeKey = Object.prototype.hasOwnProperty.call(TIME_CONTROLS, msg.timeKey) ? msg.timeKey : '5+0';
@@ -648,6 +694,13 @@ function handleMessage(client, msg) {
     }
 
     case 'leave': {
+      if (client.watchRoom) {
+        const set = spectators.get(client.watchRoom.code);
+        if (set) { set.delete(socket); if (!set.size) spectators.delete(client.watchRoom.code); }
+        client.watchRoom = null;
+        client.room = null;
+        break;
+      }
       const room = client.room;
       if (!room) break;
       const player = client.player;
