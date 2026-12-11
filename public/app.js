@@ -746,42 +746,10 @@ function renderBoard(state) {
     updatePieces(fen, true);
   }
   paintSquares();
-  renderPieceMoveAnnotation(state);
 
   const showCheck = state.status === 'playing' && S.game.isCheck();
   ui.boardBadge.hidden = !showCheck;
   if (showCheck) ui.boardBadge.textContent = 'کیش!';
-}
-
-// Show the latest move's evaluation directly on the piece that made it.
-// The marker is attached to the piece element, so it stays in the square's
-// upper-right corner even when the board is flipped or the piece is promoted.
-function renderPieceMoveAnnotation(state) {
-  ui.pieces.querySelectorAll('.piece-annotation').forEach((el) => el.remove());
-
-  const moves = state && Array.isArray(state.moves) ? state.moves : [];
-  const last = moves[moves.length - 1];
-  if (!last || !last.annotation || !last.to) return;
-
-  const piece = [...ui.pieces.children].find((el) => el.dataset.square === last.to);
-  if (!piece) return;
-
-  const marker = document.createElement('span');
-  marker.className = 'piece-annotation ' + annClass(last.annotation);
-  marker.textContent = last.annotation;
-  const descriptions = {
-    '!!': 'حرکت فوق‌العاده',
-    '!': 'حرکت خوب',
-    '!?': 'حرکت جالب',
-    '?!': 'حرکت مشکوک',
-    '?': 'اشتباه',
-    '??': 'اشتباه فاحش',
-    '×': 'غفلت تاکتیکی',
-    '★': 'حرکت ویژه',
-  };
-  marker.title = descriptions[last.annotation] || 'ارزیابی حرکت';
-  marker.setAttribute('aria-label', marker.title + ': ' + last.annotation);
-  piece.appendChild(marker);
 }
 
 function playerSub(side, state, isMe) {
@@ -920,17 +888,6 @@ function sanNode(move) {
     const ann = document.createElement('span');
     ann.className = 'ann ' + annClass(move.annotation);
     ann.textContent = move.annotation;
-    const annotationHelp = {
-      '!!': 'حرکت فوق‌العاده: مات یا برد تاکتیکی بسیار بزرگ',
-      '!': 'حرکت خوب: برد تاکتیکی قابل‌توجه',
-      '!?': 'حرکت جالب و غیرمعمول',
-      '?!': 'حرکت مشکوک: احتمال از دست دادن مقدار کمی برتری',
-      '?': 'اشتباه: از دست دادن مقدار قابل‌توجهی از مهره یا برتری',
-      '??': 'اشتباه فاحش: از دست دادن مقدار بسیار زیادی از مهره یا فرصت مات',
-      '×': 'غفلت تاکتیکی: اجازه دادن به مات فوری یا باخت سنگین'
-    };
-    ann.title = annotationHelp[move.annotation] || 'ارزیابی خودکار حرکت';
-    ann.setAttribute('aria-label', ann.title);
     el.appendChild(ann);
   }
   return el;

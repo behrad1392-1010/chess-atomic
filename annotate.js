@@ -1,24 +1,21 @@
 'use strict';
 
 /**
- * Lightweight tactical move annotator for Energy Chess.
+ * Lightweight automatic move annotator for Energy Chess.
  *
- * This is deliberately a fast heuristic, not a Stockfish-strength engine.
- * It judges concrete, explainable events: checkmate, material won/lost,
- * hanging pieces, and immediate mating threats. Quiet positional ideas are
- * left unmarked rather than guessed.
+ * This is not a full chess engine and it does not try to judge quiet
+ * positional moves. It looks for concrete, explainable things:
+ *
+ *   - a move that delivers mate
+ *   - a move that wins material
+ *   - a move that hangs material or allows mate in one
+ *
+ * Those are exactly the situations the little ! ? × marks are for. Material
+ * exchanges are scored with a small static-exchange evaluation (SEE), so the
+ * annotator stays cheap enough to run inside the move handler.
  */
 
 const VALUE = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
-const ANNOTATION_TEXT = {
-  '!!': 'حرکت فوق‌العاده: مات یا برد تاکتیکی بسیار بزرگ',
-  '!': 'حرکت خوب: برد تاکتیکی قابل‌توجه',
-  '!?': 'حرکت جالب: ایده‌ای غیرمعمول؛ نیازمند بررسی بیشتر',
-  '?!': 'حرکت مشکوک: احتمال از دست دادن مقدار کمی برتری',
-  '?': 'اشتباه: از دست دادن مقدار قابل‌توجهی از مهره یا برتری',
-  '??': 'اشتباه فاحش: از دست دادن مقدار بسیار زیادی از مهره یا فرصت مات',
-  '×': 'غفلت تاکتیکی: اجازه دادن به مات فوری یا باخت سنگین',
-};
 
 /** Material only, in centipawns, from `forColor`'s point of view. */
 function material(game, forColor) {
@@ -32,7 +29,12 @@ function material(game, forColor) {
   return forColor === 'w' ? score : -score;
 }
 
-/** Static exchange evaluation on the destination square, in centipawns. */
+/**
+ * Static exchange evaluation: how much material the side making `move` wins
+ * after both sides keep recapturing on the target square. Returns centipawns.
+ * The exchange is played out with the least valuable attacker each time, so
+ * the cost stays linear and small.
+ */
 function seeValue(game, startMove) {
   const target = startMove.to;
   const deltas = [];
@@ -72,33 +74,49 @@ function moveKey(move) {
 }
 
 /**
- * Returns a conservative annotation for a legal move, or null if ordinary.
- * The values are tactical heuristics, not a substitute for a chess engine.
+ * Decide the symbol for a move. Returns null when the move is unremarkable.
+ *
+ *   !!  mate or a big material win
+ *   !   wins a piece
+ *   ?!  loses a pawn's worth of material
+ *   ?   loses a piece
+ *   ×   blunder: hangs a lot of material or allows mate in one
+ *
+ * @param {import('chess.js').Chess} positionBefore position before the move
+ * @param {object} played the move that was played (verbose move or from/to)
+ * @param {'w'|'b'} mover
+ * @returns {'!!'|'!'|'?!'|'?'|'×'|null}
  */
 function annotateMove(positionBefore, played, mover) {
   if (!positionBefore || typeof positionBefore.moves !== 'function') return null;
-  if (!['w', 'b'].includes(mover) || positionBefore.turn() !== mover) return null;
-
-  const legal = positionBefore.moves({ verbose: true });
-  if (legal.length <= 1) return null;
-
-  const playedMove = legal.find((move) => moveKey(move) === moveKey(played));
-  if (!playedMove) return null;
+  if (!['w', 'b'].includes(mover)) return null;
 
   const game = positionBefore;
+  if (game.turn() !== mover) return null;
+
+  const legal = game.moves({ verbose: true });
+  if (legal.length <= 1) return null; // nothing to choose, nothing to judge
+
+  const playedKey = moveKey(played);
+  const playedMove = legal.find((move) => moveKey(move) === playedKey);
+  if (!playedMove) return null;
+
   const missedMate = hasMateInOne(game) && !playedMove.san.includes('#');
-  const myGain = playedMove.captured ? seeValue(game, playedMove) : 0;
+
+  // What did this move win on its own square (captures and recaptures)?
+  let myGain = 0;
+  if (playedMove.captured) myGain = seeValue(game, playedMove);
 
   game.move(playedMove);
   const deliversMate = game.isCheckmate();
   const allowsMate = !deliversMate && hasMateInOne(game);
 
-  // Find the opponent's strongest immediate material capture elsewhere.
+  // What can the opponent win somewhere else, before we get another move?
   let oppGain = 0;
   if (!deliversMate) {
     for (const capture of game.moves({ verbose: true })) {
       if (!capture.captured) continue;
-      if (playedMove.captured && capture.to === playedMove.to) continue;
+      if (playedMove.captured && capture.to === playedMove.to) continue; // already in SEE
       const value = seeValue(game, capture);
       if (value > oppGain) oppGain = value;
     }
@@ -107,20 +125,15 @@ function annotateMove(positionBefore, played, mover) {
 
   if (deliversMate) return '!!';
   if (allowsMate) return '×';
-  if (missedMate) return '??';
+  if (missedMate) return '?';
 
   const net = myGain - oppGain;
   if (net >= 500) return '!!';
   if (net >= 250) return '!';
-  if (net <= -700) return '??';
   if (net <= -350) return '×';
   if (net <= -180) return '?';
   if (net <= -90) return '?!';
   return null;
 }
 
-function annotationText(annotation) {
-  return ANNOTATION_TEXT[annotation] || '';
-}
-
-module.exports = { annotateMove, material, seeValue, annotationText };
+module.exports = { annotateMove, material, seeValue };
