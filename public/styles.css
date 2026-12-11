@@ -1114,3 +1114,26 @@ main { width: min(1180px, 100%); margin: 0 auto; padding: 10px 22px 40px; }
   .lobby { grid-template-columns: 1fr; max-width: 620px; }
 }
 
+
+/* ---------------------------------------------------------- tournaments */
+.tournament-panel { max-width: 980px; margin: 22px auto 0; padding: 18px; }
+.tournament-form { display: grid; grid-template-columns: 1.2fr .55fr 1.2fr .8fr auto; gap: 12px; align-items: end; padding: 14px; border: 1px solid var(--stroke); border-radius: 14px; background: rgba(255,255,255,.018); }
+.tournament-form .field { min-width: 0; }
+.tournament-form .input { width: 100%; }
+.tournament-names { grid-row: span 2; }
+.tournament-form textarea { resize: vertical; min-height: 150px; line-height: 1.8; }
+.tournaments-list { display: grid; gap: 12px; margin-top: 14px; }
+.tournament-card { padding: 14px; border: 1px solid var(--stroke); border-radius: 14px; background: rgba(255,255,255,.02); min-width: 0; }
+.tournament-card-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.tournament-status { font-size:11px; padding:5px 9px; border-radius:999px; color:#bfe9d8; background:rgba(63,224,164,.1); white-space:nowrap; }
+.tournament-status.done { color:#e7d4a0; background:rgba(231,190,93,.1); }
+.bracket { display:flex; gap:12px; overflow-x:auto; padding:4px 2px 12px; align-items:stretch; }
+.bracket-round { flex:1 0 180px; min-width:180px; display:flex; flex-direction:column; gap:10px; }
+.bracket-round-title { color:var(--muted); font-size:12px; font-weight:700; padding:0 4px 4px; }
+.bracket-match { border:1px solid var(--stroke); border-radius:11px; padding:9px; background:rgba(0,0,0,.12); display:grid; gap:5px; }
+.bracket-player { padding:7px 9px; border-radius:7px; background:rgba(255,255,255,.045); font-size:12px; overflow-wrap:anywhere; }
+.bracket-player.winner { color:var(--accent); background:rgba(63,224,164,.1); font-weight:800; }
+.bracket-code,.bracket-result { color:var(--muted); font-size:10px; padding:3px 2px; direction:rtl; }
+.bracket-match .btn { width:100%; margin-top:3px; }
+@media (max-width: 900px) { .tournament-form { grid-template-columns:1fr 1fr; } .tournament-names { grid-column:1 / -1; grid-row:auto; } .tournament-form button { grid-column:1 / -1; } }
+@media (max-width: 520px) { .tournament-panel { padding:13px; } .tournament-form { grid-template-columns:1fr; } .tournament-names,.tournament-form button { grid-column:auto; } }

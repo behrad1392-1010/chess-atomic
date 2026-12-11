@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS chess_games (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS chess_games_room_idx ON chess_games (code, finished_at);
 CREATE INDEX IF NOT EXISTS chess_games_finished_idx ON chess_games (finished_at DESC);
+CREATE TABLE IF NOT EXISTS chess_tournaments (
+  id text PRIMARY KEY, data jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chess_tournaments_updated_idx ON chess_tournaments (updated_at DESC);
 `;
 
 const TTL_SQL = "interval '6 hours'";
@@ -338,6 +342,21 @@ function createStore(databaseUrl) {
   }
 
 
+  async function saveTournament(id, data) {
+    if (!ready || !pool) return;
+    try {
+      await pool.query(`INSERT INTO chess_tournaments (id, data, updated_at) VALUES ($1, $2::jsonb, now()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`, [id, JSON.stringify(data)]);
+    } catch (err) { console.error('[store] tournament save failed:', err.message); }
+  }
+
+  async function listTournaments() {
+    if (!ready || !pool) return [];
+    try {
+      const { rows } = await pool.query(`SELECT data FROM chess_tournaments ORDER BY updated_at DESC LIMIT 20`);
+      return rows.map(row => row.data).filter(Boolean);
+    } catch (err) { console.error('[store] tournament load failed:', err.message); return []; }
+  }
+
   /** Flush every pending write (used on shutdown). */
   async function flush() {
     const entries = [...pending.entries()];
@@ -369,6 +388,8 @@ function createStore(databaseUrl) {
     addGame,
     listGames,
     getGame,
+    saveTournament,
+    listTournaments,
     get ready() {
       return ready;
     },

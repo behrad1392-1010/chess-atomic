@@ -34,6 +34,97 @@ app.get('/healthz', (req, res) =>
 app.get('/r/:code', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 /* ------------------------------------------------------------- public api */
+/* ------------------------------------------------------------- tournaments */
+function tournamentSnapshot(t) {
+  return {
+    id: t.id, name: t.name, status: t.status, createdAt: t.createdAt,
+    totalPlayers: t.players.length, champion: t.champion || null,
+    rounds: t.rounds.map((round, ri) => ({
+      title: (t.rounds.length - ri === 1 ? 'فینال' : t.rounds.length - ri === 2 ? 'نیمه‌نهایی' : t.rounds.length - ri === 3 ? 'یک‌چهارم نهایی' : `مرحله ${ri + 1}`),
+      matches: round.map(m => ({
+        id: m.id, players: m.players, winner: m.winner, status: m.status,
+        roomCode: m.roomCode || null, result: m.result || null,
+        bye: m.bye || false,
+      }))
+    }))
+  };
+}
+function propagateTournament(t, roundIndex, matchIndex) {
+  const match = t.rounds[roundIndex][matchIndex];
+  if (!match || !match.completed) return;
+  if (roundIndex === t.rounds.length - 1) {
+    t.champion = match.winner;
+    t.status = 'finished';
+    return;
+  }
+  const next = t.rounds[roundIndex + 1][Math.floor(matchIndex / 2)];
+  const slot = matchIndex % 2;
+  next.players[slot] = match.winner;
+  next.resolved[slot] = true;
+  resolveTournamentMatch(t, roundIndex + 1, Math.floor(matchIndex / 2));
+}
+function resolveTournamentMatch(t, ri, mi) {
+  const m = t.rounds[ri][mi];
+  if (!m || m.winner || !m.resolved.every(Boolean)) return;
+  const [a, b] = m.players;
+  if (!a || !b) {
+    m.winner = a || b;
+    m.completed = true;
+    m.status = 'bye';
+    m.bye = true;
+    propagateTournament(t, ri, mi);
+    return;
+  }
+  m.status = 'waiting';
+  if (m.roomCode) return;
+  const p1 = createPlayer(a), p2 = createPlayer(b);
+  const room = newRoom(p1, 'w', t.timeKey);
+  room.players.b = p2;
+  room.tournament = { id: t.id, round: ri, match: mi, allowed: [a, b] };
+  room.clock.w = room.timeControl.initial;
+  room.clock.b = room.timeControl.initial;
+  room.players.w.connected = false;
+  rooms.set(room.code, room);
+  m.roomCode = room.code;
+  store.save(room.code, serializeRoom(room));
+}
+function createTournament(raw) {
+  const name = cleanName(raw.name || 'تورنمنت');
+  const players = Array.isArray(raw.players) ? raw.players.map(cleanName) : [];
+  if (players.length < 4 || players.length > 10) throw new Error('تعداد بازیکنان باید بین ۴ تا ۱۰ نفر باشد.');
+  if (new Set(players.map(x => x.toLocaleLowerCase())).size !== players.length) throw new Error('اسم بازیکنان باید با هم متفاوت باشد.');
+  const timeKey = Object.prototype.hasOwnProperty.call(TIME_CONTROLS, raw.timeKey) ? raw.timeKey : '5+0';
+  const size = 2 ** Math.ceil(Math.log2(players.length));
+  const roundsCount = Math.log2(size);
+  const t = { id: crypto.randomBytes(5).toString('hex').toUpperCase(), name, players, timeKey, status: 'playing', createdAt: Date.now(), champion: null,
+    rounds: Array.from({length: roundsCount}, (_, ri) => Array.from({length: size / (2 ** (ri + 1))}, (_, mi) => ({ id: `${ri}-${mi}`, players: [null, null], resolved: [false, false], winner: null, completed: false, status: 'pending', roomCode: null, result: null, bye: false }))) };
+  const first = t.rounds[0];
+  const byeCount = size - players.length;
+  let cursor = byeCount;
+  for (let i=0;i<first.length;i++) {
+    if (i < byeCount) first[i].players = [players[i] || null, null];
+    else { first[i].players = [players[cursor++] || null, players[cursor++] || null]; }
+    first[i].resolved = [true, true];
+  }
+  tournaments.set(t.id, t);
+  first.forEach((_, i) => resolveTournamentMatch(t, 0, i));
+  store.saveTournament(t.id, t);
+  return t;
+}
+app.post('/api/tournaments', (req, res) => {
+  try { const t = createTournament(req.body || {}); res.status(201).json({ tournament: tournamentSnapshot(t) }); }
+  catch (err) { res.status(400).json({ error: err.message || 'bad-tournament' }); }
+});
+app.get('/api/tournaments', (_req, res) => {
+  const list = [...tournaments.values()].sort((a,b)=>b.createdAt-a.createdAt).slice(0,20).map(tournamentSnapshot);
+  res.set('Cache-Control', 'no-store'); res.json({ tournaments: list });
+});
+app.get('/api/tournaments/:id', (req, res) => {
+  const t = tournaments.get(String(req.params.id || '').toUpperCase());
+  if (!t) return res.status(404).json({ error: 'not-found' });
+  res.set('Cache-Control', 'no-store'); res.json({ tournament: tournamentSnapshot(t) });
+});
+
 
 // rooms that are waiting for a second player right now
 app.get('/api/live-games', (req, res) => {
@@ -132,6 +223,7 @@ const rooms = new Map();
 /** @type {Map<WebSocket, Client>} */
 const clients = new Map();
 const spectators = new Map();
+const tournaments = new Map();
 
 function dropRoom(code) {
   if (rooms.delete(code)) store.remove(code);
@@ -211,6 +303,7 @@ function serializeRoom(room) {
     result: room.result,
     lastMove: room.lastMove,
     moves: room.moves,
+    tournament: room.tournament || null,
   };
 }
 
@@ -280,6 +373,7 @@ function hydrateRoom(raw) {
     })),
     idleSince: null,
     historySaved: false,
+    tournament: raw.tournament && typeof raw.tournament.id === 'string' ? raw.tournament : null,
   };
 
   const now = Date.now();
@@ -328,6 +422,7 @@ function publicState(room, viewer) {
   return {
     code: room.code,
     status: room.status,
+    tournament: room.tournament ? { id: room.tournament.id } : null,
     fen: room.game.fen(),
     turn: room.game.turn(),
     inCheck: room.game.isCheck(),
@@ -406,6 +501,21 @@ function finish(room, result) {
   broadcast(room);
   store.save(room.code, serializeRoom(room), true);
   saveHistory(room);
+  if (room.tournament && result.winner) {
+    const t = tournaments.get(room.tournament.id);
+    const m = t && t.rounds[room.tournament.round]?.[room.tournament.match];
+    if (m && !m.winner) {
+      const winnerName = room.players[result.winner]?.name;
+      m.winner = winnerName || null; m.completed = true; m.status = 'finished';
+      m.result = { winner: winnerName, score: result.result, reason: result.reason };
+      propagateTournament(t, room.tournament.round, room.tournament.match);
+    } else if (m && !result.winner) {
+      // A drawn tournament game does not eliminate either player: open a fresh room for a rematch.
+      m.roomCode = null; m.status = 'waiting'; m.result = { score: result.result, reason: result.reason, rematch: true };
+      resolveTournamentMatch(t, room.tournament.round, room.tournament.match);
+    }
+    if (t) store.saveTournament(t.id, t);
+  }
 }
 
 // the finished game is copied to its own table so it survives room cleanup
@@ -616,16 +726,26 @@ function handleMessage(client, msg) {
       const code = String(msg.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
       const room = rooms.get(code);
       if (!room) throw new Error('اتاقی با این کد پیدا نشد');
-      const free = ['w', 'b'].find((s) => !room.players[s]);
-      if (!free) throw new Error('این اتاق پر است');
       if (room.status !== 'waiting') throw new Error('این بازی شروع شده است');
-      const host = room.players.w || room.players.b;
-      if (host && !host.connected) throw new Error('میزبان آنلاین نیست؛ کمی بعد دوباره تلاش کن');
-
-      const player = createPlayer(cleanName(msg.name));
-      room.players[free] = player;
-      attach(client, room, player, free);
-      startGame(room);
+      const joiningName = cleanName(msg.name);
+      let free;
+      let player;
+      if (room.tournament) {
+        free = ['w', 'b'].find((s) => room.players[s] && !room.players[s].connected && room.players[s].name.toLocaleLowerCase() === joiningName.toLocaleLowerCase());
+        if (!free) throw new Error('این اتاق مخصوص بازیکنان همین مسابقه است؛ نام خودت را دقیق وارد کن.');
+        if (room.players[free].socket) throw new Error('این بازیکن قبلاً وارد اتاق شده است.');
+        player = room.players[free];
+        attach(client, room, player, free);
+      } else {
+        free = ['w', 'b'].find((s) => !room.players[s]);
+        if (!free) throw new Error('این اتاق پر است');
+        const host = room.players.w || room.players.b;
+        if (host && !host.connected) throw new Error('میزبان آنلاین نیست؛ کمی بعد دوباره تلاش کن');
+        player = createPlayer(joiningName);
+        room.players[free] = player;
+        attach(client, room, player, free);
+      }
+      if (room.players.w?.connected && room.players.b?.connected) startGame(room);
       send(socket, { type: 'joined', code: room.code, token: player.token, side: free });
       broadcast(room);
       break;
@@ -825,6 +945,10 @@ async function boot() {
   let restored = 0;
   try {
     const rows = await store.init();
+    const savedTournaments = await store.listTournaments();
+    for (const item of savedTournaments) {
+      if (item && item.id && Array.isArray(item.rounds)) tournaments.set(item.id, item);
+    }
     for (const row of rows) {
       const room = hydrateRoom(row.data);
       if (!room) {

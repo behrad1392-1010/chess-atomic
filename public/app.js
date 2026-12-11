@@ -89,6 +89,14 @@ const ui = {
   liveGames: $('#liveGames'),
   refreshLiveBtn: $('#refreshLiveBtn'),
   recentGames: $('#recentGames'),
+  tournamentForm: $('#tournamentForm'),
+  tournamentName: $('#tournamentName'),
+  tournamentCount: $('#tournamentCount'),
+  tournamentPlayers: $('#tournamentPlayers'),
+  tournamentTime: $('#tournamentTime'),
+  createTournamentBtn: $('#createTournamentBtn'),
+  tournamentsList: $('#tournamentsList'),
+  refreshTournamentsBtn: $('#refreshTournamentsBtn'),
   refreshRoomsBtn: $('#refreshRoomsBtn'),
   refreshGamesBtn: $('#refreshGamesBtn'),
 
@@ -1278,9 +1286,58 @@ function renderRecentGames(list) {
   box.replaceChildren(frag);
 }
 
+async function loadTournaments() {
+  try {
+    const res = await fetch('/api/tournaments', { cache: 'no-store' });
+    if (!res.ok) throw new Error('http ' + res.status);
+    const data = await res.json();
+    renderTournaments(Array.isArray(data.tournaments) ? data.tournaments : []);
+  } catch {
+    ui.tournamentsList.replaceChildren(mk('div', 'lobby-empty err', 'دریافت تورنمنت‌ها ممکن نشد.'));
+  }
+}
+function renderTournaments(list) {
+  const box = ui.tournamentsList;
+  if (!list.length) { box.replaceChildren(mk('div', 'lobby-empty', 'هنوز تورنمنتی ساخته نشده است.')); return; }
+  const frag = document.createDocumentFragment();
+  for (const t of list) {
+    const card = mk('article', 'tournament-card');
+    const head = mk('div', 'tournament-card-head');
+    const info = mk('div', 'li-main');
+    info.append(mk('div', 'li-title', `${t.name} · ${t.totalPlayers} بازیکن`), mk('div', 'li-sub', t.champion ? `قهرمان: ${t.champion}` : 'در حال برگزاری'));
+    head.append(info, mk('span', `tournament-status ${t.status === 'finished' ? 'done' : ''}`, t.status === 'finished' ? 'پایان‌یافته' : 'زنده'));
+    card.append(head);
+    const bracket = mk('div', 'bracket');
+    for (let ri = 0; ri < t.rounds.length; ri++) {
+      const col = mk('div', 'bracket-round');
+      col.append(mk('div', 'bracket-round-title', t.rounds[ri].title));
+      for (const m of t.rounds[ri].matches) {
+        const match = mk('div', 'bracket-match');
+        const p1 = mk('div', `bracket-player ${m.winner && m.winner === m.players[0] ? 'winner' : ''}`, m.players[0] || 'استراحت');
+        const p2 = mk('div', `bracket-player ${m.winner && m.winner === m.players[1] ? 'winner' : ''}`, m.players[1] || 'استراحت');
+        match.append(p1, p2);
+        if (m.roomCode && m.status !== 'finished') {
+          const code = mk('div', 'bracket-code', `کد اتاق: ${m.roomCode}`);
+          const join = mk('button', 'btn secondary tiny', 'ورود به اتاق مسابقه');
+          join.type = 'button'; join.addEventListener('click', () => joinByCode(m.roomCode));
+          match.append(code, join);
+        } else if (m.status === 'bye') match.append(mk('div', 'bracket-result', 'صعود با قرعه / استراحت'));
+        else if (m.winner) match.append(mk('div', 'bracket-result', `برنده: ${m.winner}`));
+        else match.append(mk('div', 'bracket-result', m.status === 'pending' ? 'منتظر مرحله قبل' : 'در انتظار ورود بازیکنان'));
+        col.append(match);
+      }
+      bracket.append(col);
+    }
+    card.append(bracket);
+    frag.append(card);
+  }
+  box.replaceChildren(frag);
+}
+
 function loadLobby() {
   void loadActiveRooms();
   void loadRecentGames();
+  void loadTournaments();
 }
 
 function joinByCode(code) {
@@ -1715,6 +1772,24 @@ function bindEvents() {
   });
   ui.histBack.addEventListener('click', closeReplay);
 
+  // tournaments
+  ui.tournamentForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const names = ui.tournamentPlayers.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    const count = Number(ui.tournamentCount.value);
+    if (names.length !== count || count < 4 || count > 10) { toast(`دقیقاً ${count} اسم وارد کن؛ هر اسم در یک خط.`, true); return; }
+    ui.createTournamentBtn.disabled = true;
+    try {
+      const res = await fetch('/api/tournaments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: ui.tournamentName.value.trim(), players: names, timeKey: ui.tournamentTime.value }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'ساخت تورنمنت انجام نشد.');
+      toast('تورنمنت ساخته شد؛ بازیکنان می‌توانند وارد اتاق‌های خود شوند.');
+      await loadTournaments();
+    } catch (err) { toast(err.message || 'خطا در ساخت تورنمنت', true); }
+    finally { ui.createTournamentBtn.disabled = false; }
+  });
+  ui.refreshTournamentsBtn?.addEventListener('click', () => void loadTournaments());
+
   // room actions
   ui.shareBtn.addEventListener('click', shareRoom);
   ui.copyCodeBtn.addEventListener('click', () => copyAndToast(S.room?.code));
@@ -1937,6 +2012,7 @@ async function init() {
     if (ui.home.hidden || document.visibilityState !== 'visible') return;
     void loadActiveRooms();
     void loadRecentGames();
+    void loadTournaments();
   }, 7000);
   setInterval(() => {
     if (S.socket && S.socket.readyState === 1) S.socket.send(JSON.stringify({ type: 'ping' }));
