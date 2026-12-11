@@ -560,6 +560,31 @@ main { width: min(1180px, 100%); margin: 0 auto; padding: 10px 22px 40px; }
   display: block;
   filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.38));
 }
+
+/* Move-quality marker: pinned to the upper-right of the moved piece. */
+.piece-annotation {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 4;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255,255,255,.82);
+  border-radius: 7px;
+  color: #fff;
+  font: 800 11px/1 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -.4px;
+  text-shadow: 0 1px 2px rgba(0,0,0,.5);
+  box-shadow: 0 2px 6px rgba(0,0,0,.38);
+  pointer-events: none;
+  transform: translate(10%, -8%);
+}
+.piece-annotation.good { background: #15965d; }
+.piece-annotation.bad { background: #d94343; }
+.piece-annotation.mixed { background: #bd861e; }
 .piece.mine { cursor: grab; }
 .piece.mine:active { cursor: grabbing; }
 .piece.dragging {
@@ -1045,6 +1070,13 @@ main { width: min(1180px, 100%); margin: 0 auto; padding: 10px 22px 40px; }
 .san .ann.bad { color: #ff8d8d; }
 .san .ann.mixed { color: #e8d18b; }
 .san .ann.star { color: var(--gold); }
+.annotation-legend, .annotation-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.9;
+}
+.annotation-note { margin-top: 1px; opacity: .78; }
 
 /* ----------------------------------------------------------------- replay */
 #screen-replay .board-col { max-width: 560px; }
