@@ -29,6 +29,18 @@ const REASON_LABEL = {
 
 const GLYPH = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟' };
 
+// symbols a player can put next to their own move
+const ANNOTATIONS = ['!!', '!', '!?', '?!', '?', '??', '★'];
+const ANN_TITLE = {
+  '!!': 'حرکت درخشان',
+  '!': 'حرکت خوب',
+  '!?': 'جالب',
+  '?!': 'مشکوک',
+  '?': 'اشتباه',
+  '??': 'اشتباه بزرگ',
+  '★': 'بهترین حرکت',
+};
+
 /* ------------------------------------------------------------------ dom */
 
 const $ = (sel) => document.querySelector(sel);
@@ -36,6 +48,7 @@ const $ = (sel) => document.querySelector(sel);
 const ui = {
   home: $('#screen-home'),
   game: $('#screen-game'),
+  replay: $('#screen-replay'),
   createForm: $('#createForm'),
   joinForm: $('#joinForm'),
   createName: $('#createName'),
@@ -83,6 +96,37 @@ const ui = {
   leaveBtn: $('#leaveBtn'),
   flipBtn: $('#flipBtn'),
   pgnBtn: $('#pgnBtn'),
+
+  annotateBar: $('#annotateBar'),
+  annOptions: $('#annOptions'),
+
+  activeRooms: $('#activeRooms'),
+  recentGames: $('#recentGames'),
+  refreshRoomsBtn: $('#refreshRoomsBtn'),
+  refreshGamesBtn: $('#refreshGamesBtn'),
+
+  histSquares: $('#histSquares'),
+  histPieces: $('#histPieces'),
+  histWhiteName: $('#histWhiteName'),
+  histWhiteSub: $('#histWhiteSub'),
+  histWhiteAvatar: $('#histWhiteAvatar'),
+  histBlackName: $('#histBlackName'),
+  histBlackSub: $('#histBlackSub'),
+  histBlackAvatar: $('#histBlackAvatar'),
+  histResultTag: $('#histResultTag'),
+  histScore: $('#histScore'),
+  histMeta: $('#histMeta'),
+  histTc: $('#histTc'),
+  histDate: $('#histDate'),
+  histPly: $('#histPly'),
+  histMoves: $('#histMoves'),
+  histStart: $('#histStart'),
+  histPrev: $('#histPrev'),
+  histNext: $('#histNext'),
+  histEnd: $('#histEnd'),
+  histFlip: $('#histFlip'),
+  histCopyPgn: $('#histCopyPgn'),
+  histBack: $('#histBack'),
 
   waitOverlay: $('#waitOverlay'),
   waitCode: $('#waitCode'),
@@ -145,6 +189,17 @@ const S = {
 
 /** @type {Map<string, HTMLElement>} */
 let squareEls = new Map();
+
+// history / replay viewer (independent from the live game state)
+const H = {
+  data: null,
+  ply: 0,
+  flipped: false,
+  squareEls: new Map(),
+  renderedFen: '',
+  built: false,
+  builtFlipped: null,
+};
 
 /* -------------------------------------------------------------- storage */
 
@@ -289,20 +344,20 @@ async function loadSprite() {
 
 /* --------------------------------------------------------- board drawing */
 
-function displayCoords(square) {
+function displayCoords(square, flipped = S.flipped) {
   const f = FILES.indexOf(square[0]);
   const r = Number(square[1]) - 1;
-  const col = S.flipped ? 7 - f : f;
-  const row = S.flipped ? r : 7 - r;
+  const col = flipped ? 7 - f : f;
+  const row = flipped ? r : 7 - r;
   return { col, row };
 }
 
-function renderSquares() {
+function buildSquares(container, flipped = S.flipped) {
   const frag = document.createDocumentFragment();
   for (let row = 0; row < 8; row++) {
     for (let col = 0; col < 8; col++) {
-      const f = S.flipped ? 7 - col : col;
-      const r = S.flipped ? row : 7 - row;
+      const f = flipped ? 7 - col : col;
+      const r = flipped ? row : 7 - row;
       const square = FILES[f] + (r + 1);
       const light = (f + r) % 2 === 1;
       const div = document.createElement('div');
@@ -323,8 +378,12 @@ function renderSquares() {
       frag.appendChild(div);
     }
   }
-  ui.squares.replaceChildren(frag);
-  squareEls = new Map([...ui.squares.children].map((el) => [el.dataset.square, el]));
+  container.replaceChildren(frag);
+  return new Map([...container.children].map((el) => [el.dataset.square, el]));
+}
+
+function renderSquares() {
+  squareEls = buildSquares(ui.squares, S.flipped);
 }
 
 function createPiece(code) {
@@ -344,8 +403,8 @@ function createPiece(code) {
   return el;
 }
 
-function placePiece(el, square) {
-  const { col, row } = displayCoords(square);
+function placePiece(el, square, flipped = S.flipped) {
+  const { col, row } = displayCoords(square, flipped);
   el.style.setProperty('--x', col);
   el.style.setProperty('--y', row);
 }
@@ -369,12 +428,12 @@ function boardFromFen(fen) {
   return map;
 }
 
-function updatePieces(fen, interactive) {
+function updatePiecesInto(container, fen, interactive, flipped = S.flipped) {
   const target = boardFromFen(fen);
   const keep = new Map();
   const spare = new Map();
 
-  for (const el of [...ui.pieces.children]) {
+  for (const el of [...container.children]) {
     const code = el.dataset.piece;
     const sq = el.dataset.square;
     if (target.get(sq) === code && !keep.has(sq)) {
@@ -404,30 +463,38 @@ function updatePieces(fen, interactive) {
       interactive && code[0] === S.side && !!S.room && S.room.status === 'playing' && S.game.turn() === S.side;
     el.classList.toggle('mine', mine);
     if (fresh) {
-      placePiece(el, sq);
+      placePiece(el, sq, flipped);
       el.style.transition = 'none';
-      ui.pieces.appendChild(el);
+      container.appendChild(el);
       requestAnimationFrame(() => {
         el.style.transition = '';
       });
     } else {
-      placePiece(el, sq);
+      placePiece(el, sq, flipped);
     }
     used.add(el);
   }
 
-  for (const el of [...ui.pieces.children]) {
+  for (const el of [...container.children]) {
     if (!used.has(el)) el.remove();
   }
 }
 
-function findKing(color) {
-  for (const row of S.game.board()) {
+function updatePieces(fen, interactive) {
+  updatePiecesInto(ui.pieces, fen, interactive, S.flipped);
+}
+
+function findKingIn(game, color) {
+  for (const row of game.board()) {
     for (const p of row) {
       if (p && p.type === 'k' && p.color === color) return p.square;
     }
   }
   return null;
+}
+
+function findKing(color) {
+  return findKingIn(S.game, color);
 }
 
 function paintSquares() {
@@ -682,6 +749,7 @@ function renderAll(state, prev) {
   renderStrips(state);
   renderRoomCard(state);
   renderMoves(state);
+  renderAnnotate(state);
   renderControls(state);
   renderOverlays(state, prev);
   renderClocks();
@@ -822,6 +890,26 @@ function renderRoomCard(state) {
   }
 }
 
+function annClass(ann) {
+  if (ann === '★') return 'star';
+  if (ann === '!' || ann === '!!') return 'good';
+  if (ann === '?' || ann === '??') return 'bad';
+  return 'mixed';
+}
+
+function sanNode(move) {
+  const el = document.createElement('span');
+  el.className = 'san';
+  el.textContent = move ? move.san : '';
+  if (move && move.annotation) {
+    const ann = document.createElement('span');
+    ann.className = 'ann ' + annClass(move.annotation);
+    ann.textContent = move.annotation;
+    el.appendChild(ann);
+  }
+  return el;
+}
+
 function renderMoves(state) {
   const moves = state.moves || [];
   ui.moveCount.textContent = `${toFa(moves.length)} حرکت`;
@@ -840,13 +928,8 @@ function renderMoves(state) {
     num.className = 'num';
     num.textContent = `${i / 2 + 1}.`;
 
-    const w = document.createElement('span');
-    w.className = 'san';
-    w.textContent = moves[i] ? moves[i].san : '';
-
-    const b = document.createElement('span');
-    b.className = 'san';
-    b.textContent = moves[i + 1] ? moves[i + 1].san : '';
+    const w = sanNode(moves[i]);
+    const b = sanNode(moves[i + 1]);
 
     if (i === moves.length - 1) w.classList.add('latest');
     if (i + 1 === moves.length - 1) b.classList.add('latest');
@@ -856,6 +939,36 @@ function renderMoves(state) {
   }
   ui.moveList.replaceChildren(frag);
   ui.moveList.scrollTop = ui.moveList.scrollHeight;
+}
+
+function renderAnnotate(state) {
+  const moves = state.moves || [];
+  const last = moves[moves.length - 1];
+  const canAnnotate = state.status === 'playing' && !!last && !!S.side && last.color === S.side;
+  ui.annotateBar.hidden = !canAnnotate;
+  if (!canAnnotate) return;
+
+  if (!ui.annOptions.children.length) {
+    for (const ann of ANNOTATIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.ann = ann;
+      btn.textContent = ann;
+      btn.title = ANN_TITLE[ann] || ann;
+      ui.annOptions.appendChild(btn);
+    }
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.dataset.ann = '';
+    clear.textContent = '✕';
+    clear.title = 'حذف علامت';
+    ui.annOptions.appendChild(clear);
+  }
+
+  const current = last.annotation || '';
+  for (const btn of ui.annOptions.children) {
+    btn.classList.toggle('on', btn.dataset.ann === current);
+  }
 }
 
 function renderControls(state) {
@@ -948,6 +1061,7 @@ function syncSound(state, prev) {
 
 function showGame() {
   ui.home.hidden = true;
+  ui.replay.hidden = true;
   ui.game.hidden = false;
 }
 
@@ -966,11 +1080,16 @@ function goHome(clearSession = false) {
   S.side = null;
   ui.pieces.replaceChildren();
   ui.game.hidden = true;
+  ui.replay.hidden = true;
   ui.home.hidden = false;
   ui.waitOverlay.hidden = true;
   ui.resultOverlay.hidden = true;
   ui.promoOverlay.hidden = true;
   ui.drawModal.hidden = true;
+  ui.annotateBar.hidden = true;
+  H.data = null;
+  H.renderedFen = '';
+  H.built = false;
   if (clearSession) {
     S.session = null;
     S.resume = false;
@@ -979,6 +1098,295 @@ function goHome(clearSession = false) {
   try {
     history.replaceState(null, '', '/');
   } catch {}
+  loadLobby();
+}
+
+/* ------------------------------------------------------------------ lobby */
+
+function mk(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+function fmtWhen(value) {
+  const d = value ? new Date(value) : null;
+  if (!d || Number.isNaN(d.getTime())) return '—';
+  try {
+    return new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short' }).format(d);
+  } catch {
+    return d.toLocaleString();
+  }
+}
+
+let roomsInFlight = false;
+let gamesInFlight = false;
+
+async function loadActiveRooms() {
+  if (roomsInFlight) return;
+  roomsInFlight = true;
+  try {
+    const res = await fetch('/api/rooms', { cache: 'no-store' });
+    if (!res.ok) throw new Error('http ' + res.status);
+    const data = await res.json();
+    renderActiveRooms(Array.isArray(data.rooms) ? data.rooms : []);
+  } catch {
+    renderActiveRooms(null);
+  } finally {
+    roomsInFlight = false;
+  }
+}
+
+function renderActiveRooms(list) {
+  const box = ui.activeRooms;
+  if (list === null) {
+    box.replaceChildren(mk('div', 'lobby-empty err', 'اتصال به سرور برقرار نیست.'));
+    return;
+  }
+  if (!list.length) {
+    box.replaceChildren(mk('div', 'lobby-empty', 'الآن اتاق فعالی نیست؛ خودت یکی بساز!'));
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const r of list) {
+    const row = mk('div', 'lobby-item');
+    const main = mk('div', 'li-main');
+    main.append(
+      mk('div', 'li-title', `${r.host || 'مهمان'} منتظر حریف است`),
+      mk(
+        'div',
+        'li-sub',
+        `${TC_LABEL[r.timeKey] || 'بدون ساعت'} · تو ${sideFa(r.guestSide)} می‌شوی`
+      )
+    );
+    const join = mk('button', 'btn secondary tiny', 'ورود');
+    join.type = 'button';
+    join.addEventListener('click', () => joinByCode(r.code));
+    row.append(main, mk('span', 'li-code', r.code), join);
+    frag.appendChild(row);
+  }
+  box.replaceChildren(frag);
+}
+
+async function loadRecentGames() {
+  if (gamesInFlight) return;
+  gamesInFlight = true;
+  try {
+    const res = await fetch('/api/games?limit=10', { cache: 'no-store' });
+    if (!res.ok) throw new Error('http ' + res.status);
+    const data = await res.json();
+    renderRecentGames(Array.isArray(data.games) ? data.games : []);
+  } catch {
+    renderRecentGames(null);
+  } finally {
+    gamesInFlight = false;
+  }
+}
+
+function renderRecentGames(list) {
+  const box = ui.recentGames;
+  if (list === null) {
+    box.replaceChildren(mk('div', 'lobby-empty err', 'تاریخچه در دسترس نیست.'));
+    return;
+  }
+  if (!list.length) {
+    box.replaceChildren(mk('div', 'lobby-empty', 'هنوز بازی تمام‌شده‌ای ثبت نشده. اولین بازی را انجام بده!'));
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const g of list) {
+    const row = mk('div', 'game-item');
+    const main = mk('div', 'gi-main');
+    const line = mk('div', 'gi-line');
+    line.append(
+      mk('span', 'gi-names', `${g.white || 'سفید'} – ${g.black || 'سیاه'}`),
+      mk('span', 'gi-score', String(g.result || '*').replace('1/2-1/2', '½ - ½'))
+    );
+    const bits = [
+      REASON_LABEL[g.reason] || 'پایان بازی',
+      TC_LABEL[g.timeKey] || (g.timeKey === 'none' ? 'بدون ساعت' : '—'),
+      fmtWhen(g.finishedAt),
+      `${toFa(g.movesCount || 0)} حرکت`,
+    ];
+    main.append(line, mk('div', 'gi-sub', bits.join(' · ')));
+
+    const view = mk('button', 'btn ghost tiny', 'مشاهده');
+    view.type = 'button';
+    view.addEventListener('click', () => openGame(g.id));
+    row.append(main, view);
+    frag.appendChild(row);
+  }
+  box.replaceChildren(frag);
+}
+
+function loadLobby() {
+  void loadActiveRooms();
+  void loadRecentGames();
+}
+
+function joinByCode(code) {
+  const name = (ui.joinName.value || ui.createName.value || localStorage.getItem(NAME_KEY) || '').trim();
+  ui.joinCode.value = code;
+  if (!name) {
+    ui.joinName.focus();
+    ui.joinName.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    toast('اول اسمت را بنویس، بعد دکمهٔ ورود را بزن.');
+    return;
+  }
+  localStorage.setItem(NAME_KEY, name);
+  ui.joinBtn.disabled = true;
+  queueAction({ type: 'join', name, code });
+  setTimeout(() => {
+    ui.joinBtn.disabled = false;
+  }, 2500);
+}
+
+/* ----------------------------------------------------------------- replay */
+
+function showReplay() {
+  ui.home.hidden = true;
+  ui.game.hidden = true;
+  ui.replay.hidden = false;
+  window.scrollTo(0, 0);
+}
+
+function closeReplay() {
+  ui.replay.hidden = true;
+  ui.home.hidden = false;
+  H.data = null;
+  H.built = false;
+  H.renderedFen = '';
+  loadLobby();
+}
+
+async function openGame(id) {
+  try {
+    const res = await fetch(`/api/games/${encodeURIComponent(id)}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error('http ' + res.status);
+    const data = await res.json();
+    const game = data.game;
+    if (!game || !Array.isArray(game.moves)) throw new Error('bad payload');
+    H.data = game;
+    H.ply = game.moves.length;
+    H.flipped = false;
+    H.built = false;
+    H.builtFlipped = null;
+    H.renderedFen = '';
+    showReplay();
+    renderReplay();
+  } catch {
+    toast('این بازی پیدا نشد یا حذف شده است.', true);
+  }
+}
+
+function setHistPly(ply) {
+  if (!H.data) return;
+  H.ply = Math.max(0, Math.min(H.data.moves.length, ply));
+  renderReplay();
+}
+
+function renderReplay() {
+  const d = H.data;
+  if (!d) return;
+
+  const draw = d.result === '1/2-1/2';
+  const winner = d.winner || null;
+  ui.histWhiteName.textContent = d.white || 'سفید';
+  ui.histBlackName.textContent = d.black || 'سیاه';
+  ui.histWhiteAvatar.textContent = (d.white || 'س').trim().charAt(0) || 'س';
+  ui.histBlackAvatar.textContent = (d.black || 'س').trim().charAt(0) || 'س';
+  ui.histWhiteSub.textContent = draw ? 'مساوی' : winner === 'w' ? 'برنده' : winner === 'b' ? 'بازنده' : '—';
+  ui.histBlackSub.textContent = draw ? 'مساوی' : winner === 'b' ? 'برنده' : winner === 'w' ? 'بازنده' : '—';
+  ui.histResultTag.textContent = draw
+    ? 'مساوی'
+    : winner === 'w'
+      ? 'برد سفید'
+      : winner === 'b'
+        ? 'برد سیاه'
+        : 'پایان';
+  ui.histScore.textContent = String(d.result || '*').replace('1/2-1/2', '½ - ½');
+  ui.histMeta.textContent = REASON_LABEL[d.reason] || 'پایان بازی';
+  ui.histTc.textContent = TC_LABEL[d.timeKey] || (d.timeKey === 'none' ? 'بدون ساعت' : '—');
+  ui.histDate.textContent = fmtWhen(d.finishedAt);
+  ui.histPly.textContent = `${toFa(H.ply)} / ${toFa(d.moves.length)}`;
+
+  if (!H.built || H.builtFlipped !== H.flipped) {
+    H.squareEls = buildSquares(ui.histSquares, H.flipped);
+    H.built = true;
+    H.builtFlipped = H.flipped;
+    H.renderedFen = '';
+  }
+
+  const game = new Chess();
+  for (let i = 0; i < H.ply; i++) {
+    try {
+      game.move(d.moves[i].san);
+    } catch {
+      break;
+    }
+  }
+
+  const fen = game.fen();
+  if (fen !== H.renderedFen) {
+    H.renderedFen = fen;
+    updatePiecesInto(ui.histPieces, fen, false, H.flipped);
+  }
+
+  for (const el of H.squareEls.values()) el.classList.remove('last', 'check');
+  const last = H.ply > 0 ? d.moves[H.ply - 1] : null;
+  if (last) {
+    H.squareEls.get(last.from)?.classList.add('last');
+    H.squareEls.get(last.to)?.classList.add('last');
+  }
+  if (game.isCheck()) {
+    const king = findKingIn(game, game.turn());
+    if (king) H.squareEls.get(king)?.classList.add('check');
+  }
+
+  renderHistMoveList();
+
+  ui.histStart.disabled = H.ply === 0;
+  ui.histPrev.disabled = H.ply === 0;
+  ui.histNext.disabled = H.ply >= d.moves.length;
+  ui.histEnd.disabled = H.ply >= d.moves.length;
+}
+
+function renderHistMoveList() {
+  const d = H.data;
+  if (!d) return;
+  const moves = d.moves;
+  if (!moves.length) {
+    ui.histMoves.innerHTML = '<div class="moves-empty">این بازی حرکتی ندارد</div>';
+    return;
+  }
+
+  const jump = (i) => {
+    const target = moves[i];
+    if (!target) return;
+    setHistPly(i + 1);
+  };
+
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < moves.length; i += 2) {
+    const row = mk('div', 'move-row');
+    row.append(mk('span', 'num', `${i / 2 + 1}.`));
+
+    const w = sanNode(moves[i]);
+    if (i === H.ply - 1) w.classList.add('cur');
+    w.addEventListener('click', () => jump(i));
+
+    const b = sanNode(moves[i + 1]);
+    if (i + 1 === H.ply - 1) b.classList.add('cur');
+    b.addEventListener('click', () => jump(i + 1));
+
+    row.append(w, b);
+    frag.appendChild(row);
+  }
+  ui.histMoves.replaceChildren(frag);
+  ui.histMoves.querySelector('.cur')?.scrollIntoView({ block: 'nearest' });
 }
 
 /* --------------------------------------------------------------- websocket */
@@ -1215,6 +1623,39 @@ function bindEvents() {
   ui.soundBtn2.addEventListener('click', toggleSound);
   ui.pgnBtn.addEventListener('click', copyPgn);
 
+  // move annotations
+  ui.annOptions.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-ann]');
+    const room = S.room;
+    if (!btn || !room || room.status !== 'playing' || !room.moves.length) return;
+    const ply = room.moves.length - 1;
+    if (room.moves[ply].color !== S.side) return;
+    const chosen = btn.dataset.ann || null;
+    const current = room.moves[ply].annotation || null;
+    wsSend({ type: 'annotate', ply, annotation: chosen === current ? null : chosen });
+  });
+
+  // lobby
+  ui.refreshRoomsBtn.addEventListener('click', () => void loadActiveRooms());
+  ui.refreshGamesBtn.addEventListener('click', () => void loadRecentGames());
+
+  // replay viewer
+  ui.histStart.addEventListener('click', () => setHistPly(0));
+  ui.histPrev.addEventListener('click', () => setHistPly(H.ply - 1));
+  ui.histNext.addEventListener('click', () => setHistPly(H.ply + 1));
+  ui.histEnd.addEventListener('click', () => setHistPly(H.data ? H.data.moves.length : 0));
+  ui.histFlip.addEventListener('click', () => {
+    H.flipped = !H.flipped;
+    H.built = false;
+    renderReplay();
+  });
+  ui.histCopyPgn.addEventListener('click', async () => {
+    if (!H.data) return;
+    const ok = await copyText(buildPgnFrom(H.data));
+    toast(ok ? 'PGN کپی شد.' : 'کپی PGN نشد.', !ok);
+  });
+  ui.histBack.addEventListener('click', closeReplay);
+
   // room actions
   ui.shareBtn.addEventListener('click', shareRoom);
   ui.copyCodeBtn.addEventListener('click', () => copyAndToast(S.room?.code));
@@ -1327,36 +1768,50 @@ async function shareRoom() {
   await copyAndToast(url);
 }
 
-function buildPgn() {
-  const s = S.room;
-  if (!s) return '';
-  const nameOf = (side) => s.players[side]?.name || (side === 'w' ? 'White' : 'Black');
-  const result = s.result?.result || '*';
-  const d = new Date();
-  const date = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
-  const tc = s.timeControl.initial ? `${Math.round(s.timeControl.initial / 1000)}+${Math.round(s.timeControl.increment / 1000)}` : '-';
+function buildPgnFrom(g) {
+  const white = g.white || 'White';
+  const black = g.black || 'Black';
+  const result = g.result || '*';
+  const when = g.finishedAt ? new Date(g.finishedAt) : new Date();
+  const date = `${when.getFullYear()}.${String(when.getMonth() + 1).padStart(2, '0')}.${String(when.getDate()).padStart(2, '0')}`;
+  const tc = g.timeKey && g.timeKey !== 'none' ? g.timeKey : '-';
 
   const esc = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   const lines = [
     `[Event "Energy Chess"]`,
     `[Site "${location.host}"]`,
     `[Date "${date}"]`,
-    `[White "${esc(nameOf('w'))}"]`,
-    `[Black "${esc(nameOf('b'))}"]`,
+    `[White "${esc(white)}"]`,
+    `[Black "${esc(black)}"]`,
     `[Result "${result}"]`,
     `[TimeControl "${tc}"]`,
     '',
   ];
+
+  const moves = g.moves || [];
+  const label = (m) => (m ? m.san + (m.annotation || '') : '');
   let body = '';
   let num = 1;
-  for (let i = 0; i < s.moves.length; i += 2) {
-    body += `${num}. ${s.moves[i] ? s.moves[i].san : ''}`;
-    if (s.moves[i + 1]) body += ` ${s.moves[i + 1].san}`;
+  for (let i = 0; i < moves.length; i += 2) {
+    body += `${num}. ${label(moves[i])}`;
+    if (moves[i + 1]) body += ` ${label(moves[i + 1])}`;
     body += ' ';
     num++;
   }
   body += result;
   return lines.join('\n') + body + '\n';
+}
+
+function buildPgn() {
+  const s = S.room;
+  if (!s) return '';
+  return buildPgnFrom({
+    white: s.players.w?.name || 'White',
+    black: s.players.b?.name || 'Black',
+    result: s.result?.result || '*',
+    timeKey: s.timeKey,
+    moves: s.moves,
+  });
 }
 
 async function copyPgn() {
@@ -1417,7 +1872,13 @@ async function init() {
   bindEvents();
   setupUrl();
   connect();
+  loadLobby();
   setInterval(renderClocks, 100);
+  setInterval(() => {
+    if (ui.home.hidden || document.visibilityState !== 'visible') return;
+    void loadActiveRooms();
+    void loadRecentGames();
+  }, 7000);
   setInterval(() => {
     if (S.socket && S.socket.readyState === 1) S.socket.send(JSON.stringify({ type: 'ping' }));
   }, 25000);

@@ -20,11 +20,30 @@ CREATE TABLE IF NOT EXISTS chess_rooms (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS chess_rooms_updated_at_idx ON chess_rooms (updated_at);
+
+CREATE TABLE IF NOT EXISTS chess_games (
+  id          bigserial PRIMARY KEY,
+  code        text NOT NULL,
+  white       text NOT NULL,
+  black       text NOT NULL,
+  result      text NOT NULL,
+  winner      text,
+  reason      text NOT NULL,
+  time_key    text,
+  moves       jsonb NOT NULL,
+  started_at  timestamptz,
+  finished_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS chess_games_room_idx ON chess_games (code, finished_at);
+CREATE INDEX IF NOT EXISTS chess_games_finished_idx ON chess_games (finished_at DESC);
 `;
 
 const TTL_SQL = "interval '6 hours'";
+const GAMES_TTL_SQL = "interval '180 days'";
 const WRITE_DEBOUNCE_MS = 400;
 const MAX_ROWS = 5000;
+const MAX_MEMORY_GAMES = 200;
+
 
 function normalizeUrl(raw) {
   try {
@@ -51,6 +70,11 @@ function createStore(databaseUrl) {
 
   /** code -> { data, timer } */
   const pending = new Map();
+
+  /** last finished games, used when Postgres is off or unreachable */
+  const memGames = [];
+  const memKeys = new Set();
+  let memSeq = 0;
 
   async function init() {
     if (!enabled) {
@@ -173,10 +197,146 @@ function createStore(databaseUrl) {
         `DELETE FROM chess_rooms WHERE updated_at < now() - ${TTL_SQL}`
       );
       if (rowCount) console.log(`[store] pruned ${rowCount} expired room(s)`);
+      const games = await pool.query(
+        `DELETE FROM chess_games WHERE finished_at < now() - ${GAMES_TTL_SQL}`
+      );
+      if (games.rowCount) console.log(`[store] pruned ${games.rowCount} old game(s)`);
     } catch (err) {
       console.error('[store] prune failed:', err.message);
     }
   }
+
+  /**
+   * Store a finished game for the history page.
+   * @param {object} game
+   */
+  async function addGame(game) {
+    const finishedAt = new Date(game.finishedAt || Date.now());
+    const key = `${game.code}:${finishedAt.getTime()}`;
+
+    if (!memKeys.has(key)) {
+      memKeys.add(key);
+      memGames.unshift({
+        id: 'm' + ++memSeq,
+        code: game.code,
+        white: game.white,
+        black: game.black,
+        result: game.result,
+        winner: game.winner || null,
+        reason: game.reason,
+        timeKey: game.timeKey || null,
+        startedAt: game.startedAt ? new Date(game.startedAt).toISOString() : null,
+        finishedAt: finishedAt.toISOString(),
+        moves: game.moves || [],
+      });
+      if (memGames.length > MAX_MEMORY_GAMES) {
+        const dropped = memGames.pop();
+        memKeys.delete(`${dropped.code}:${new Date(dropped.finishedAt).getTime()}`);
+      }
+    }
+
+    if (!ready || !pool) return;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const { rows } = await pool.query(
+          `INSERT INTO chess_games
+             (code, white, black, result, winner, reason, time_key, moves, started_at, finished_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
+           ON CONFLICT (code, finished_at) DO NOTHING
+           RETURNING id::text AS id`,
+          [
+            game.code,
+            game.white,
+            game.black,
+            game.result,
+            game.winner || null,
+            game.reason,
+            game.timeKey || null,
+            JSON.stringify(game.moves || []),
+            game.startedAt ? new Date(game.startedAt) : null,
+            finishedAt,
+          ]
+        );
+        if (rows[0]) {
+          const entry = memGames.find(
+            (g) => g.code === game.code && g.finishedAt === finishedAt.toISOString()
+          );
+          if (entry) entry.id = rows[0].id;
+        }
+        return;
+      } catch (err) {
+        if (attempt === 3) {
+          // the game stays in memGames, so it is still visible until restart
+          console.error('[store] could not save game to history:', err.message);
+        } else {
+          await sleep(400 * attempt);
+        }
+      }
+    }
+  }
+
+  /** @returns {Promise<{games: object[]}>} */
+  async function listGames(limit = 20, offset = 0) {
+    const lim = Math.min(50, Math.max(1, Number(limit) || 20));
+    const off = Math.max(0, Number(offset) || 0);
+
+    if (ready && pool) {
+      try {
+        const { rows } = await pool.query(
+          `SELECT id::text AS id, code, white, black, result, winner, reason,
+                  time_key AS "timeKey", started_at AS "startedAt",
+                  finished_at AS "finishedAt", jsonb_array_length(moves) AS "movesCount"
+             FROM chess_games
+            ORDER BY finished_at DESC, id DESC
+            LIMIT $1 OFFSET $2`,
+          [lim, off]
+        );
+        if (off > 0) return { games: rows };
+
+        // include games whose insert failed (transient DB error); they are
+        // still in memory and there is no reason to hide them
+        const seen = new Set(rows.map((g) => `${g.code}:${new Date(g.finishedAt).getTime()}`));
+        const extra = memGames
+          .filter((g) => !seen.has(`${g.code}:${new Date(g.finishedAt).getTime()}`))
+          .map(({ moves, ...meta }) => ({ ...meta, movesCount: moves.length }));
+        if (!extra.length) return { games: rows };
+
+        const merged = [...rows, ...extra]
+          .sort((a, b) => new Date(b.finishedAt) - new Date(a.finishedAt))
+          .slice(0, lim);
+        return { games: merged };
+      } catch (err) {
+        console.error('[store] history query failed, using memory:', err.message);
+      }
+    }
+
+    const games = memGames.slice(off, off + lim).map(({ moves, ...meta }) => ({
+      ...meta,
+      movesCount: moves.length,
+    }));
+    return { games };
+  }
+
+  /** @returns {Promise<object|null>} */
+  async function getGame(id) {
+    const wanted = String(id || '');
+    if (ready && pool && /^\d+$/.test(wanted)) {
+      try {
+        const { rows } = await pool.query(
+          `SELECT id::text AS id, code, white, black, result, winner, reason,
+                  time_key AS "timeKey", started_at AS "startedAt",
+                  finished_at AS "finishedAt", moves
+             FROM chess_games WHERE id = $1`,
+          [wanted]
+        );
+        if (rows[0]) return rows[0];
+      } catch (err) {
+        console.error('[store] game query failed, using memory:', err.message);
+      }
+    }
+    return memGames.find((g) => g.id === wanted) || null;
+  }
+
 
   /** Flush every pending write (used on shutdown). */
   async function flush() {
@@ -206,6 +366,9 @@ function createStore(databaseUrl) {
     prune,
     flush,
     close,
+    addGame,
+    listGames,
+    getGame,
     get ready() {
       return ready;
     },

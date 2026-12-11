@@ -32,6 +32,61 @@ app.get('/healthz', (req, res) =>
 );
 app.get('/r/:code', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
+/* ------------------------------------------------------------- public api */
+
+// rooms that are waiting for a second player right now
+app.get('/api/rooms', (req, res) => {
+  const now = Date.now();
+  const list = [];
+  for (const room of rooms.values()) {
+    if (room.status !== 'waiting') continue;
+    if (now - room.createdAt > WAITING_TTL) continue;
+    const hostSide = room.players.w ? 'w' : room.players.b ? 'b' : null;
+    if (!hostSide) continue;
+    if (room.players[hostSide === 'w' ? 'b' : 'w']) continue;
+    const host = room.players[hostSide];
+    if (!host || !host.connected) continue;
+    list.push({
+      code: room.code,
+      host: host.name,
+      hostSide,
+      guestSide: hostSide === 'w' ? 'b' : 'w',
+      timeKey: room.timeKey,
+      createdAt: room.createdAt,
+    });
+  }
+  list.sort((a, b) => b.createdAt - a.createdAt);
+  res.set('Cache-Control', 'no-store');
+  res.json({ rooms: list.slice(0, 30) });
+});
+
+// finished games, newest first
+app.get('/api/games', async (req, res) => {
+  const limit = Math.min(30, Math.max(1, parseInt(req.query.limit, 10) || 12));
+  const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+  try {
+    const data = await store.listGames(limit, offset);
+    res.set('Cache-Control', 'no-store');
+    res.json(data);
+  } catch (err) {
+    console.error('[api] games list failed:', err.message);
+    res.status(500).json({ error: 'history-unavailable' });
+  }
+});
+
+app.get('/api/games/:id', async (req, res) => {
+  if (!/^(\d+|m\d+)$/.test(req.params.id)) return res.status(400).json({ error: 'bad-id' });
+  try {
+    const game = await store.getGame(req.params.id);
+    if (!game) return res.status(404).json({ error: 'not-found' });
+    res.set('Cache-Control', 'no-store');
+    res.json({ game });
+  } catch (err) {
+    console.error('[api] game fetch failed:', err.message);
+    res.status(500).json({ error: 'history-unavailable' });
+  }
+});
+
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8 * 1024 });
 
 /* ---------------------------------------------------------------- helpers */
@@ -47,6 +102,9 @@ const TIME_CONTROLS = {
 const ROOM_TTL = 6 * 60 * 60 * 1000; // hard limit for any room
 const WAITING_TTL = 45 * 60 * 1000; // room never started
 const IDLE_TTL = 15 * 60 * 1000; // both players gone
+
+// annotation symbols a player may attach to their own move
+const ANNOTATIONS = new Set(['!!', '!', '!?', '?!', '?', '??', '★']);
 
 /** @type {Map<string, Room>} */
 const rooms = new Map();
@@ -99,6 +157,7 @@ function newRoom(host, side, timeKey) {
     lastMove: null,
     moves: [],
     idleSince: null,
+    historySaved: false,
   };
   room.players[side] = host;
   room.clock.w = room.timeControl.initial;
@@ -194,8 +253,10 @@ function hydrateRoom(raw) {
       piece: m.piece,
       captured: m.captured || null,
       flags: m.flags,
+      annotation: ANNOTATIONS.has(m.annotation) ? m.annotation : null,
     })),
     idleSince: null,
+    historySaved: false,
   };
 
   const now = Date.now();
@@ -315,6 +376,26 @@ function finish(room, result) {
   }
   broadcast(room);
   store.save(room.code, serializeRoom(room), true);
+  saveHistory(room);
+}
+
+// the finished game is copied to its own table so it survives room cleanup
+function saveHistory(room) {
+  if (room.historySaved || !room.result || !room.result.reason) return;
+  if (!room.players.w || !room.players.b) return;
+  room.historySaved = true;
+  void store.addGame({
+    code: room.code,
+    white: room.players.w.name,
+    black: room.players.b.name,
+    result: room.result.result,
+    winner: room.result.winner || null,
+    reason: room.result.reason,
+    timeKey: room.timeKey,
+    startedAt: room.startedAt,
+    finishedAt: room.finishedAt || Date.now(),
+    moves: room.moves,
+  });
 }
 
 function checkGameOver(room) {
@@ -514,6 +595,21 @@ function handleMessage(client, msg) {
       break;
     }
 
+    case 'annotate': {
+      const { room, seat } = requireRoom(client);
+      if (room.status !== 'playing') throw new Error('بازی در جریان نیست');
+      const ply = Number(msg.ply);
+      const move = room.moves[ply];
+      if (!Number.isInteger(ply) || !move) throw new Error('حرکت پیدا نشد');
+      if (ply !== room.moves.length - 1) throw new Error('فقط آخرین حرکت قابل علامت‌گذاری است');
+      if (move.color !== seat) throw new Error('فقط حرکت خودت را می‌توانی علامت بزنی');
+      const raw = msg.annotation == null ? '' : String(msg.annotation);
+      if (raw !== '' && !ANNOTATIONS.has(raw)) throw new Error('علامت نامعتبر');
+      move.annotation = raw === '' ? null : raw;
+      broadcast(room);
+      break;
+    }
+
     case 'resign': {
       const { room, seat } = requireRoom(client);
       if (room.status !== 'playing') throw new Error('بازی در جریان نیست');
@@ -686,6 +782,9 @@ async function boot() {
       if (!rooms.has(room.code)) {
         rooms.set(room.code, room);
         restored++;
+        // a game may have ended right before the process died; the unique
+        // (code, finished_at) index makes this insert idempotent
+        if (room.status === 'finished' && room.result) saveHistory(room);
       }
     }
   } catch (err) {
