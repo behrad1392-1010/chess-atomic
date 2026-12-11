@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { Chess } = require('chess.js');
 const { createStore } = require('./store');
+const { annotateMove } = require('./annotate');
 
 const app = express();
 const server = http.createServer(app);
@@ -103,8 +104,8 @@ const ROOM_TTL = 6 * 60 * 60 * 1000; // hard limit for any room
 const WAITING_TTL = 45 * 60 * 1000; // room never started
 const IDLE_TTL = 15 * 60 * 1000; // both players gone
 
-// annotation symbols a player may attach to their own move
-const ANNOTATIONS = new Set(['!!', '!', '!?', '?!', '?', '??', '★']);
+// annotation symbols shown next to moves (written by the automatic annotator)
+const ANNOTATIONS = new Set(['!!', '!', '?!', '?', '×', '!?', '??', '★']);
 
 /** @type {Map<string, Room>} */
 const rooms = new Map();
@@ -438,6 +439,7 @@ function applyMove(room, seat, msg) {
   const promotion = ['q', 'r', 'b', 'n'].includes(msg.promotion) ? msg.promotion : undefined;
   if (!/^[a-h][1-8]$/.test(from) || !/^[a-h][1-8]$/.test(to)) throw new Error('حرکت نامعتبر');
 
+  const fenBefore = room.game.fen();
   let move;
   try {
     move = room.game.move({ from, to, promotion });
@@ -445,6 +447,15 @@ function applyMove(room, seat, msg) {
     throw new Error('این حرکت قانونی نیست');
   }
   if (!move) throw new Error('این حرکت قانونی نیست');
+
+  // Let the site judge the move itself: ! and !! for strong moves, ? and ×
+  // for mistakes. This runs on a throw-away copy of the position.
+  let annotation = null;
+  try {
+    annotation = annotateMove(new Chess(fenBefore), { from, to, promotion }, move.color);
+  } catch {
+    annotation = null;
+  }
 
   if (room.timeControl.initial) {
     const now = Date.now();
@@ -463,6 +474,7 @@ function applyMove(room, seat, msg) {
     piece: move.piece,
     captured: move.captured || null,
     flags: move.flags,
+    annotation,
   });
 
   const over = checkGameOver(room);
@@ -592,21 +604,6 @@ function handleMessage(client, msg) {
     case 'move': {
       const { room, seat } = requireRoom(client);
       applyMove(room, seat, msg);
-      break;
-    }
-
-    case 'annotate': {
-      const { room, seat } = requireRoom(client);
-      if (room.status !== 'playing') throw new Error('بازی در جریان نیست');
-      const ply = Number(msg.ply);
-      const move = room.moves[ply];
-      if (!Number.isInteger(ply) || !move) throw new Error('حرکت پیدا نشد');
-      if (ply !== room.moves.length - 1) throw new Error('فقط آخرین حرکت قابل علامت‌گذاری است');
-      if (move.color !== seat) throw new Error('فقط حرکت خودت را می‌توانی علامت بزنی');
-      const raw = msg.annotation == null ? '' : String(msg.annotation);
-      if (raw !== '' && !ANNOTATIONS.has(raw)) throw new Error('علامت نامعتبر');
-      move.annotation = raw === '' ? null : raw;
-      broadcast(room);
       break;
     }
 

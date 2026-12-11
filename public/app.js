@@ -29,18 +29,6 @@ const REASON_LABEL = {
 
 const GLYPH = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟' };
 
-// symbols a player can put next to their own move
-const ANNOTATIONS = ['!!', '!', '!?', '?!', '?', '??', '★'];
-const ANN_TITLE = {
-  '!!': 'حرکت درخشان',
-  '!': 'حرکت خوب',
-  '!?': 'جالب',
-  '?!': 'مشکوک',
-  '?': 'اشتباه',
-  '??': 'اشتباه بزرگ',
-  '★': 'بهترین حرکت',
-};
-
 /* ------------------------------------------------------------------ dom */
 
 const $ = (sel) => document.querySelector(sel);
@@ -96,9 +84,6 @@ const ui = {
   leaveBtn: $('#leaveBtn'),
   flipBtn: $('#flipBtn'),
   pgnBtn: $('#pgnBtn'),
-
-  annotateBar: $('#annotateBar'),
-  annOptions: $('#annOptions'),
 
   activeRooms: $('#activeRooms'),
   recentGames: $('#recentGames'),
@@ -749,7 +734,6 @@ function renderAll(state, prev) {
   renderStrips(state);
   renderRoomCard(state);
   renderMoves(state);
-  renderAnnotate(state);
   renderControls(state);
   renderOverlays(state, prev);
   renderClocks();
@@ -891,9 +875,8 @@ function renderRoomCard(state) {
 }
 
 function annClass(ann) {
-  if (ann === '★') return 'star';
-  if (ann === '!' || ann === '!!') return 'good';
-  if (ann === '?' || ann === '??') return 'bad';
+  if (ann === '!' || ann === '!!' || ann === '★') return 'good';
+  if (ann === '?' || ann === '??' || ann === '×') return 'bad';
   return 'mixed';
 }
 
@@ -939,36 +922,6 @@ function renderMoves(state) {
   }
   ui.moveList.replaceChildren(frag);
   ui.moveList.scrollTop = ui.moveList.scrollHeight;
-}
-
-function renderAnnotate(state) {
-  const moves = state.moves || [];
-  const last = moves[moves.length - 1];
-  const canAnnotate = state.status === 'playing' && !!last && !!S.side && last.color === S.side;
-  ui.annotateBar.hidden = !canAnnotate;
-  if (!canAnnotate) return;
-
-  if (!ui.annOptions.children.length) {
-    for (const ann of ANNOTATIONS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.dataset.ann = ann;
-      btn.textContent = ann;
-      btn.title = ANN_TITLE[ann] || ann;
-      ui.annOptions.appendChild(btn);
-    }
-    const clear = document.createElement('button');
-    clear.type = 'button';
-    clear.dataset.ann = '';
-    clear.textContent = '✕';
-    clear.title = 'حذف علامت';
-    ui.annOptions.appendChild(clear);
-  }
-
-  const current = last.annotation || '';
-  for (const btn of ui.annOptions.children) {
-    btn.classList.toggle('on', btn.dataset.ann === current);
-  }
 }
 
 function renderControls(state) {
@@ -1086,7 +1039,6 @@ function goHome(clearSession = false) {
   ui.resultOverlay.hidden = true;
   ui.promoOverlay.hidden = true;
   ui.drawModal.hidden = true;
-  ui.annotateBar.hidden = true;
   H.data = null;
   H.renderedFen = '';
   H.built = false;
@@ -1622,18 +1574,6 @@ function bindEvents() {
   ui.soundBtn.addEventListener('click', toggleSound);
   ui.soundBtn2.addEventListener('click', toggleSound);
   ui.pgnBtn.addEventListener('click', copyPgn);
-
-  // move annotations
-  ui.annOptions.addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-ann]');
-    const room = S.room;
-    if (!btn || !room || room.status !== 'playing' || !room.moves.length) return;
-    const ply = room.moves.length - 1;
-    if (room.moves[ply].color !== S.side) return;
-    const chosen = btn.dataset.ann || null;
-    const current = room.moves[ply].annotation || null;
-    wsSend({ type: 'annotate', ply, annotation: chosen === current ? null : chosen });
-  });
 
   // lobby
   ui.refreshRoomsBtn.addEventListener('click', () => void loadActiveRooms());
