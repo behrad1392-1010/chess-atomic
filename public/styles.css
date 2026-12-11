@@ -565,23 +565,30 @@ main { width: min(1180px, 100%); margin: 0 auto; padding: 10px 22px 40px; }
   top: 1%;
   right: 1%;
   z-index: 4;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 3px;
+  width: clamp(19px, 2.8vw, 27px);
+  height: clamp(19px, 2.8vw, 27px);
+  padding: 0;
   display: grid;
   place-items: center;
-  border: 1px solid rgba(255,255,255,.72);
-  border-radius: 6px;
-  background: #202a27;
+  border: 1.5px solid rgba(255,255,255,.78);
+  border-radius: 50%;
   color: #fff;
   font: 900 clamp(9px, 1.45vh, 12px)/1 ui-sans-serif, system-ui, sans-serif;
   direction: ltr;
-  box-shadow: 0 2px 5px rgba(0,0,0,.45);
+  text-shadow: 0 1px 1px rgba(0,0,0,.18);
+  box-shadow: 0 2px 5px rgba(0,0,0,.42), inset 0 1px 1px rgba(255,255,255,.22);
   pointer-events: none;
 }
-.piece-annotation.good { color: #62f0b3; border-color: rgba(72,226,166,.8); }
-.piece-annotation.bad { color: #ff9b9b; border-color: rgba(255,141,141,.8); }
-.piece-annotation.mixed { color: #f5d77f; border-color: rgba(232,209,139,.8); }
+.piece-annotation.brilliant { background: #24bfa7; }
+.piece-annotation.great { background: #6598bd; }
+.piece-annotation.book { background: #c99b73; font-size: clamp(11px, 1.7vh, 15px); }
+.piece-annotation.best { background: #82b94c; font-size: clamp(12px, 1.8vh, 16px); }
+.piece-annotation.excellent { background: #86bd4d; font-size: clamp(11px, 1.7vh, 15px); }
+.piece-annotation.good { background: #8fbf72; }
+.piece-annotation.inaccuracy { background: #f2c52f; color: #fff; }
+.piece-annotation.mistake { background: #f49a50; }
+.piece-annotation.miss { background: #ed7474; }
+.piece-annotation.blunder { background: #e9413c; }
 .piece.mine { cursor: grab; }
 .piece.mine:active { cursor: grabbing; }
 .piece.dragging {

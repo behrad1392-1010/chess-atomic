@@ -413,52 +413,14 @@ function boardFromFen(fen) {
   return map;
 }
 
-// Rebuild annotation ownership from the move list so a mark stays attached
-// to the actual piece if that piece moves again. The server includes each
-// annotation in the live room state, so both players see the same markers.
+// Show only the annotation for the latest move. A new move replaces the
+// previous badge instead of leaving marks scattered across the board.
+// The move list still keeps every annotation for the move history/replay.
 function pieceAnnotations(moves = []) {
-  const board = new Map();
-  const back = ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'];
-  for (let file = 0; file < 8; file++) {
-    const f = FILES[file];
-    board.set(f + '1', { color: 'w', type: back[file], annotation: null });
-    board.set(f + '2', { color: 'w', type: 'P', annotation: null });
-    board.set(f + '7', { color: 'b', type: 'P', annotation: null });
-    board.set(f + '8', { color: 'b', type: back[file], annotation: null });
-  }
-
-  for (const move of moves) {
-    if (!move || !move.from || !move.to) continue;
-    const piece = board.get(move.from) || {
-      color: move.color || 'w',
-      type: String(move.piece || 'p').toUpperCase(),
-      annotation: null,
-    };
-
-    // Castling moves the rook as well as the king.
-    if (move.piece === 'k' && Math.abs(FILES.indexOf(move.to[0]) - FILES.indexOf(move.from[0])) === 2) {
-      const kingSide = move.to[0] === 'g';
-      const rookFrom = (kingSide ? 'h' : 'a') + move.from[1];
-      const rookTo = (kingSide ? 'f' : 'd') + move.from[1];
-      const rook = board.get(rookFrom);
-      board.delete(rookFrom);
-      if (rook) board.set(rookTo, rook);
-    }
-
-    // En-passant captures the pawn on the moving pawn's original rank.
-    if (move.flags && move.flags.includes('e')) {
-      board.delete(move.to[0] + move.from[1]);
-    }
-    board.delete(move.from);
-    board.delete(move.to);
-    if (move.promotion) piece.type = move.promotion.toUpperCase();
-    if (move.annotation) piece.annotation = move.annotation;
-    board.set(move.to, piece);
-  }
-
   const result = new Map();
-  for (const [square, piece] of board) {
-    if (piece.annotation) result.set(square, piece.annotation);
+  const lastMove = moves[moves.length - 1];
+  if (lastMove && lastMove.to && lastMove.annotation) {
+    result.set(lastMove.to, lastMove.annotation);
   }
   return result;
 }
@@ -476,8 +438,21 @@ function syncPieceAnnotations(container, annotations) {
       badge.className = 'piece-annotation';
       el.appendChild(badge);
     }
-    badge.className = 'piece-annotation ' + (mark === '!' || mark === '!!' || mark === '★' ? 'good' : ['?', '??', '×'].includes(mark) ? 'bad' : 'mixed');
-    badge.textContent = mark;
+    const badgeStyle = {
+      '!!': ['brilliant', '!!'],
+      '!': ['great', '!'],
+      '📖': ['book', '▤'],
+      '★': ['best', '★'],
+      '👍': ['excellent', '👍'],
+      '✓': ['good', '✓'],
+      '?!': ['inaccuracy', '?!'],
+      '?': ['mistake', '?'],
+      '×': ['miss', '×'],
+      '??': ['blunder', '??']
+    };
+    const [kind, icon] = badgeStyle[mark] || ['inaccuracy', mark];
+    badge.className = 'piece-annotation ' + kind;
+    badge.textContent = icon;
     badge.setAttribute('aria-label', 'ارزیابی حرکت ' + mark);
   }
 }
