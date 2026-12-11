@@ -413,6 +413,75 @@ function boardFromFen(fen) {
   return map;
 }
 
+// Rebuild annotation ownership from the move list so a mark stays attached
+// to the actual piece if that piece moves again. The server includes each
+// annotation in the live room state, so both players see the same markers.
+function pieceAnnotations(moves = []) {
+  const board = new Map();
+  const back = ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'];
+  for (let file = 0; file < 8; file++) {
+    const f = FILES[file];
+    board.set(f + '1', { color: 'w', type: back[file], annotation: null });
+    board.set(f + '2', { color: 'w', type: 'P', annotation: null });
+    board.set(f + '7', { color: 'b', type: 'P', annotation: null });
+    board.set(f + '8', { color: 'b', type: back[file], annotation: null });
+  }
+
+  for (const move of moves) {
+    if (!move || !move.from || !move.to) continue;
+    const piece = board.get(move.from) || {
+      color: move.color || 'w',
+      type: String(move.piece || 'p').toUpperCase(),
+      annotation: null,
+    };
+
+    // Castling moves the rook as well as the king.
+    if (move.piece === 'k' && Math.abs(FILES.indexOf(move.to[0]) - FILES.indexOf(move.from[0])) === 2) {
+      const kingSide = move.to[0] === 'g';
+      const rookFrom = (kingSide ? 'h' : 'a') + move.from[1];
+      const rookTo = (kingSide ? 'f' : 'd') + move.from[1];
+      const rook = board.get(rookFrom);
+      board.delete(rookFrom);
+      if (rook) board.set(rookTo, rook);
+    }
+
+    // En-passant captures the pawn on the moving pawn's original rank.
+    if (move.flags && move.flags.includes('e')) {
+      board.delete(move.to[0] + move.from[1]);
+    }
+    board.delete(move.from);
+    board.delete(move.to);
+    if (move.promotion) piece.type = move.promotion.toUpperCase();
+    if (move.annotation) piece.annotation = move.annotation;
+    board.set(move.to, piece);
+  }
+
+  const result = new Map();
+  for (const [square, piece] of board) {
+    if (piece.annotation) result.set(square, piece.annotation);
+  }
+  return result;
+}
+
+function syncPieceAnnotations(container, annotations) {
+  for (const el of container.children) {
+    const mark = annotations && annotations.get(el.dataset.square);
+    let badge = el.querySelector('.piece-annotation');
+    if (!mark) {
+      badge?.remove();
+      continue;
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'piece-annotation';
+      el.appendChild(badge);
+    }
+    badge.className = 'piece-annotation ' + (mark === '!' || mark === '!!' || mark === '★' ? 'good' : ['?', '??', '×'].includes(mark) ? 'bad' : 'mixed');
+    badge.textContent = mark;
+    badge.setAttribute('aria-label', 'ارزیابی حرکت ' + mark);
+  }
+}
+
 function updatePiecesInto(container, fen, interactive, flipped = S.flipped) {
   const target = boardFromFen(fen);
   const keep = new Map();
@@ -745,6 +814,7 @@ function renderBoard(state) {
     S.renderedFen = fen;
     updatePieces(fen, true);
   }
+  syncPieceAnnotations(ui.pieces, pieceAnnotations(state.moves || []));
   paintSquares();
 
   const showCheck = state.status === 'playing' && S.game.isCheck();
@@ -1286,6 +1356,7 @@ function renderReplay() {
     H.renderedFen = fen;
     updatePiecesInto(ui.histPieces, fen, false, H.flipped);
   }
+  syncPieceAnnotations(ui.histPieces, pieceAnnotations(d.moves.slice(0, H.ply)));
 
   for (const el of H.squareEls.values()) el.classList.remove('last', 'check');
   const last = H.ply > 0 ? d.moves[H.ply - 1] : null;
