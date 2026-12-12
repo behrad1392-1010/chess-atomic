@@ -1137,3 +1137,17 @@ main { width: min(1180px, 100%); margin: 0 auto; padding: 10px 22px 40px; }
 .bracket-match .btn { width:100%; margin-top:3px; }
 @media (max-width: 900px) { .tournament-form { grid-template-columns:1fr 1fr; } .tournament-names { grid-column:1 / -1; grid-row:auto; } .tournament-form button { grid-column:1 / -1; } }
 @media (max-width: 520px) { .tournament-panel { padding:13px; } .tournament-form { grid-template-columns:1fr; } .tournament-names,.tournament-form button { grid-column:auto; } }
+
+
+/* ------------------------------------------------------ backend startup gate */
+body.booting #app, body.booting .topbar, body.booting footer, body.booting .net-banner { visibility: hidden; }
+.startup-wait { position:fixed; inset:0; z-index:9999; display:grid; place-items:center; padding:22px; background:radial-gradient(ellipse at 50% 35%,rgba(52,211,153,.12),transparent 42%),#070a10; transition:opacity .45s ease,visibility .45s ease; }
+.startup-wait.startup-done { opacity:0; visibility:hidden; pointer-events:none; }
+.startup-card { width:min(100%,390px); padding:34px 26px; text-align:center; border:1px solid rgba(255,255,255,.1); border-radius:22px; background:rgba(255,255,255,.035); box-shadow:0 24px 80px rgba(0,0,0,.35); }
+.startup-atom { color:var(--accent,#48e2a6); font-size:46px; line-height:1; margin-bottom:14px; }
+.startup-title { font-size:22px; font-weight:900; letter-spacing:-.4px; }
+.startup-spinner { width:34px; height:34px; margin:24px auto 15px; border-radius:50%; border:3px solid rgba(255,255,255,.12); border-top-color:var(--accent,#48e2a6); animation:startup-spin .8s linear infinite; }
+.startup-card p { color:var(--muted,#a5adba); font-size:13px; margin:0 0 12px; }
+.startup-time { direction:ltr; font:800 28px/1.2 ui-monospace,monospace; color:var(--accent,#48e2a6); letter-spacing:2px; }
+.startup-card small { display:block; margin-top:16px; color:var(--muted,#a5adba); font-size:11px; line-height:1.8; }
+@keyframes startup-spin { to { transform:rotate(360deg); } }
