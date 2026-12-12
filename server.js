@@ -15,6 +15,18 @@ const PORT = process.env.PORT || 3000;
 const store = createStore(process.env.DATABASE_URL);
 
 app.disable('x-powered-by');
+// The static frontend is hosted on GitHub Pages; allow it to call this API.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && /^https:\/\/behrad1392-1010\.github\.io$/.test(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -217,6 +229,58 @@ const IDLE_TTL = 15 * 60 * 1000; // both players gone
 
 // annotation symbols shown next to moves (written by the automatic annotator)
 const ANNOTATIONS = new Set(['!!', '!', '?!', '?', '×', '!?', '??', '★']);
+
+const AI_ANNOTATIONS = new Set(['!!', '!', '!?', '?!', '?', '??', '×', '★']);
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'openrouter/free';
+
+// Non-blocking AI review; the local annotator remains the fallback.
+async function annotateMoveWithAI({ fenBefore, fenAfter, move, history }) {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) return undefined;
+  const prompt = [
+    'You are a careful chess move annotator. Judge ONLY the move just played.',
+    'Use the supplied FEN positions and game history. Do not invent tactics.',
+    'Return exactly one JSON object: {"symbol":"...","reason":"..."}',
+    'Allowed symbols: "!!", "!", "!?", "?!", "?", "??", "×", "★", or null.',
+    'Be conservative: if the position does not clearly justify a symbol, return null.',
+    'The reason must be a short Persian sentence. Do not use markdown.',
+    JSON.stringify({ fenBefore, fenAfter, move, history }),
+  ].join('\n');
+  try {
+    const response = await fetch(OPENROUTER_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': process.env.APP_PUBLIC_URL || 'https://behrad1392-1010.github.io/chess-atomic/',
+        'X-Title': 'Energy Chess',
+      },
+      body: JSON.stringify({
+        model: OPENROUTER_MODEL, temperature: 0.1, max_tokens: 180,
+        messages: [
+          { role: 'system', content: 'Classify chess moves conservatively and return valid JSON only.' },
+          { role: 'user', content: prompt },
+        ], response_format: { type: 'json_object' },
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.warn('[ai-annotator] provider response:', response.status, detail.slice(0, 300));
+      return undefined;
+    }
+    const data = await response.json();
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string') return undefined;
+    const parsed = JSON.parse(content);
+    const symbol = parsed.symbol === null ? null : String(parsed.symbol);
+    return symbol === null || AI_ANNOTATIONS.has(symbol) ? { symbol } : undefined;
+  } catch (err) {
+    console.warn('[ai-annotator] unavailable:', err.message);
+    return undefined;
+  }
+}
 
 /** @type {Map<string, Room>} */
 const rooms = new Map();
@@ -614,6 +678,21 @@ function applyMove(room, seat, msg) {
     captured: move.captured || null,
     flags: move.flags,
     annotation,
+  });
+
+  // Review asynchronously so the AI never delays the accepted chess move.
+  const annotatedPly = room.moves.length - 1;
+  const fenAfter = room.game.fen();
+  const historyForAI = room.game.history();
+  void annotateMoveWithAI({
+    fenBefore, fenAfter,
+    move: { san: move.san, from: move.from, to: move.to, color: move.color, piece: move.piece, captured: move.captured || null, promotion: move.promotion || null },
+    history: historyForAI,
+  }).then((aiResult) => {
+    if (!aiResult || !rooms.has(room.code) || !room.moves[annotatedPly]) return;
+    room.moves[annotatedPly].annotation = aiResult.symbol;
+    store.save(room.code, serializeRoom(room), true);
+    broadcast(room);
   });
 
   const over = checkGameOver(room);
