@@ -13,10 +13,20 @@
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="انرژی اتمی Chess">
   <meta name="twitter:description" content="شطرنج آنلاین دوستانه، بدون ثبت‌نام.">
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
 </head>
-<body>
+<body class="booting">
+  <div class="startup-wait" id="startupWait" role="status" aria-live="polite">
+    <div class="startup-card">
+      <div class="startup-atom" aria-hidden="true">♞</div>
+      <div class="startup-title">انرژی اتمی Chess</div>
+      <div class="startup-spinner" aria-hidden="true"></div>
+      <p id="startupStatus">در حال بیدار کردن سرور شطرنج…</p>
+      <div class="startup-time" id="startupTimer">00:00</div>
+      <small>به محض آماده شدن سرور، بازی به‌صورت خودکار باز می‌شود.</small>
+    </div>
+  </div>
   <div class="bg-glow" aria-hidden="true"></div>
   <div class="bg-grid" aria-hidden="true"></div>
 
@@ -26,7 +36,7 @@
   </div>
 
   <header class="topbar">
-    <a class="brand" href="/" id="brandLink" aria-label="انرژی اتمی Chess">
+    <a class="brand" href="./" id="brandLink" aria-label="انرژی اتمی Chess">
       <span class="atom" aria-hidden="true">
         <svg viewBox="0 0 48 48" fill="none">
           <g class="atom-orbits" stroke="currentColor" stroke-width="2">
@@ -425,6 +435,6 @@
        title="Chess pieces: Cburnett, CC BY-SA 3.0">مهره‌ها: Cburnett</a>
   </footer>
 
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>
