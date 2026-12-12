@@ -6,6 +6,8 @@ const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const SESSION_KEY = 'ec.session';
 const NAME_KEY = 'ec.name';
 const SOUND_KEY = 'ec.sound';
+const API_BASE = (window.ENERGY_CHESS_API || 'https://energy-chess.onrender.com').replace(/\/$/, '');
+const apiUrl = (path) => `${API_BASE}${path}`;
 
 const TC_LABEL = {
   '3+2': '۳ دقیقه + ۲ ثانیه',
@@ -265,7 +267,7 @@ async function copyText(text) {
 }
 
 function shareLink(code) {
-  return `${location.origin}/r/${code}`;
+  return `${location.origin}${location.pathname}?room=${encodeURIComponent(code)}`;
 }
 
 /* ----------------------------------------------------------------- sound */
@@ -325,7 +327,7 @@ const playSound = {
 
 async function loadSprite() {
   try {
-    const res = await fetch('/pieces.svg');
+    const res = await fetch('./pieces.svg');
     if (!res.ok) throw new Error('sprite');
     const text = await res.text();
     const holder = document.createElement('div');
@@ -1107,7 +1109,7 @@ function goHome(clearSession = false) {
     saveSession(null);
   }
   try {
-    history.replaceState(null, '', '/');
+    history.replaceState(null, '', location.pathname);
   } catch {}
   loadLobby();
 }
@@ -1138,7 +1140,7 @@ async function loadActiveRooms() {
   if (roomsInFlight) return;
   roomsInFlight = true;
   try {
-    const res = await fetch('/api/rooms', { cache: 'no-store' });
+    const res = await fetch(apiUrl('/api/rooms'), { cache: 'no-store' });
     if (!res.ok) throw new Error('http ' + res.status);
     const data = await res.json();
     renderActiveRooms(Array.isArray(data.rooms) ? data.rooms : []);
@@ -1187,7 +1189,7 @@ async function loadLiveGames() {
   if (liveGamesInFlight) return;
   liveGamesInFlight = true;
   try {
-    const res = await fetch('/api/live-games', { cache: 'no-store' });
+    const res = await fetch(apiUrl('/api/live-games'), { cache: 'no-store' });
     if (!res.ok) throw new Error('http ' + res.status);
     const data = await res.json();
     renderLiveGames(Array.isArray(data.games) ? data.games : []);
@@ -1238,7 +1240,7 @@ async function loadRecentGames() {
   if (gamesInFlight) return;
   gamesInFlight = true;
   try {
-    const res = await fetch('/api/games?limit=10', { cache: 'no-store' });
+    const res = await fetch(apiUrl('/api/games?limit=10'), { cache: 'no-store' });
     if (!res.ok) throw new Error('http ' + res.status);
     const data = await res.json();
     renderRecentGames(Array.isArray(data.games) ? data.games : []);
@@ -1288,7 +1290,7 @@ function renderRecentGames(list) {
 
 async function loadTournaments() {
   try {
-    const res = await fetch('/api/tournaments', { cache: 'no-store' });
+    const res = await fetch(apiUrl('/api/tournaments'), { cache: 'no-store' });
     if (!res.ok) throw new Error('http ' + res.status);
     const data = await res.json();
     renderTournaments(Array.isArray(data.tournaments) ? data.tournaments : []);
@@ -1377,7 +1379,7 @@ function closeReplay() {
 
 async function openGame(id) {
   try {
-    const res = await fetch(`/api/games/${encodeURIComponent(id)}`, { cache: 'no-store' });
+    const res = await fetch(apiUrl(`/api/games/${encodeURIComponent(id)}`), { cache: 'no-store' });
     if (!res.ok) throw new Error('http ' + res.status);
     const data = await res.json();
     const game = data.game;
@@ -1508,10 +1510,10 @@ function renderHistMoveList() {
 function connect() {
   if (S.socket && (S.socket.readyState === 0 || S.socket.readyState === 1)) return;
 
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   let ws;
   try {
-    ws = new WebSocket(`${proto}//${location.host}/ws`);
+    const wsBase = API_BASE.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
+    ws = new WebSocket(`${wsBase}/ws`);
   } catch {
     scheduleReconnect();
     return;
@@ -1606,7 +1608,7 @@ function onMessage(msg) {
       saveSession(S.session);
       showGame();
       try {
-        history.replaceState(null, '', `/r/${msg.code}`);
+        history.replaceState(null, '', `${location.pathname}?room=${encodeURIComponent(msg.code)}`);
       } catch {}
       if (msg.reconnected) toast('به بازی برگشتی.');
       break;
@@ -1780,7 +1782,7 @@ function bindEvents() {
     if (names.length !== count || count < 4 || count > 10) { toast(`دقیقاً ${count} اسم وارد کن؛ هر اسم در یک خط.`, true); return; }
     ui.createTournamentBtn.disabled = true;
     try {
-      const res = await fetch('/api/tournaments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: ui.tournamentName.value.trim(), players: names, timeKey: ui.tournamentTime.value }) });
+      const res = await fetch(apiUrl('/api/tournaments'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: ui.tournamentName.value.trim(), players: names, timeKey: ui.tournamentTime.value }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'ساخت تورنمنت انجام نشد.');
       toast('تورنمنت ساخته شد؛ بازیکنان می‌توانند وارد اتاق‌های خود شوند.');
@@ -1963,7 +1965,7 @@ function leaveRoom() {
 /* -------------------------------------------------------------- bootstrap */
 
 function setupUrl() {
-  const m = location.pathname.match(/^\/r\/([A-Za-z0-9]{1,6})\/?$/);
+  const m = location.pathname.match(/\/r\/([A-Za-z0-9]{1,6})\/?$/);
   const q = new URLSearchParams(location.search).get('room');
   const raw = (m && m[1]) || q || '';
   const code = String(raw).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
@@ -1997,7 +1999,33 @@ function prefillNames() {
   }
 }
 
+async function waitForBackend() {
+  const overlay = document.getElementById('startupWait');
+  const timer = document.getElementById('startupTimer');
+  const status = document.getElementById('startupStatus');
+  const startedAt = Date.now();
+  const updateTimer = () => {
+    const seconds = Math.floor((Date.now() - startedAt) / 1000);
+    timer.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  };
+  updateTimer();
+  const timerId = setInterval(updateTimer, 1000);
+  while (true) {
+    try {
+      const response = await fetch(apiUrl('/healthz'), { cache: 'no-store', signal: AbortSignal.timeout(9000) });
+      if (response.ok && (await response.json()).ok === true) break;
+    } catch {}
+    if (status) status.textContent = 'سرور هنوز آماده نیست؛ در حال تلاش دوباره…';
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+  }
+  clearInterval(timerId);
+  overlay?.classList.add('startup-done');
+  document.body.classList.remove('booting');
+  setTimeout(() => overlay?.remove(), 500);
+}
+
 async function init() {
+  await waitForBackend();
   await loadSprite();
   renderSquares();
   paintSquares();
