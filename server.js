@@ -230,7 +230,7 @@ const IDLE_TTL = 15 * 60 * 1000; // both players gone
 // annotation symbols shown next to moves (written by the automatic annotator)
 const ANNOTATIONS = new Set(['!!', '!', '?!', '?', '×', '!?', '??', '★']);
 
-const AI_ANNOTATIONS = new Set(['!!', '!', '!?', '?!', '?', '??', '×', '★']);
+const AI_ANNOTATIONS = new Set(['!!', '!', '?', '×', '★']);
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'openrouter/free';
 
@@ -242,7 +242,7 @@ async function annotateMoveWithAI({ fenBefore, fenAfter, move, history }) {
     'You are a careful chess move annotator. Judge ONLY the move just played.',
     'Use the supplied FEN positions and game history. Do not invent tactics.',
     'Return exactly one JSON object: {"symbol":"...","reason":"..."}',
-    'Allowed symbols: "!!", "!", "!?", "?!", "?", "??", "×", "★", or null.',
+    'Allowed symbols: "!!", "!", "?", "×", "★", or null.',
     'Be conservative: if the position does not clearly justify a symbol, return null.',
     'The reason must be a short Persian sentence. Do not use markdown.',
     JSON.stringify({ fenBefore, fenAfter, move, history }),

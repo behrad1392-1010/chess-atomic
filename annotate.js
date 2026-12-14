@@ -78,14 +78,13 @@ function moveKey(move) {
  *
  *   !!  mate or a big material win
  *   !   wins a piece
- *   ?!  loses a pawn's worth of material
- *   ?   loses a piece
+ *   ?   loses material (mistake)
  *   ×   blunder: hangs a lot of material or allows mate in one
  *
  * @param {import('chess.js').Chess} positionBefore position before the move
  * @param {object} played the move that was played (verbose move or from/to)
  * @param {'w'|'b'} mover
- * @returns {'!!'|'!'|'?!'|'?'|'×'|null}
+ * @returns {'!!'|'!'|'?'|'×'|null}
  */
 function annotateMove(positionBefore, played, mover) {
   if (!positionBefore || typeof positionBefore.moves !== 'function') return null;
@@ -131,8 +130,7 @@ function annotateMove(positionBefore, played, mover) {
   if (net >= 500) return '!!';
   if (net >= 250) return '!';
   if (net <= -350) return '×';
-  if (net <= -180) return '?';
-  if (net <= -90) return '?!';
+  if (net < 0) return '?';
   return null;
 }
 
