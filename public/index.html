@@ -184,7 +184,11 @@
           <button class="link-btn" id="refreshTournamentsBtn" type="button">به‌روزرسانی</button>
         </div>
         <p class="lobby-sub">۴ تا ۱۰ بازیکن وارد کن. هر مسابقه اتاق جدا دارد؛ با ورود هر دو بازیکن بازی شروع می‌شود، برنده به مرحله بعد می‌رود و بازنده حذف می‌شود.</p>
-        <form id="tournamentForm" class="tournament-form" autocomplete="off">
+        <div id="adminLoginBox" class="admin-login-box">
+          <label class="field"><span class="label">کد مدیر</span><input class="input" id="adminCode" type="password" maxlength="10" placeholder="کد ورود مدیر" autocomplete="off"></label>
+          <button class="btn primary" id="adminLoginBtn" type="button">ورود مدیر</button>
+        </div>
+        <form id="tournamentForm" class="tournament-form" autocomplete="off" hidden>
           <label class="field"><span class="label">نام تورنمنت</span><input class="input" id="tournamentName" maxlength="32" placeholder="مثلاً جام انرژی اتمی" required></label>
           <label class="field"><span class="label">تعداد بازیکنان</span><select class="input" id="tournamentCount"><option>4</option><option>5</option><option>6</option><option>7</option><option selected>8</option><option>9</option><option>10</option></select></label>
           <label class="field tournament-names"><span class="label">اسم بازیکنان (هر اسم در یک خط)</span><textarea class="input" id="tournamentPlayers" rows="8" maxlength="260" placeholder="آرش&#10;سارا&#10;علی&#10;..." required></textarea></label>

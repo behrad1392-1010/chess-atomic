@@ -357,6 +357,13 @@ function createStore(databaseUrl) {
     } catch (err) { console.error('[store] tournament load failed:', err.message); return []; }
   }
 
+  async function removeTournament(id) {
+    if (!ready || !pool) return;
+    try {
+      await pool.query(`DELETE FROM chess_tournaments WHERE id = $1`, [id]);
+    } catch (err) { console.error('[store] tournament delete failed:', err.message); }
+  }
+
   /** Flush every pending write (used on shutdown). */
   async function flush() {
     const entries = [...pending.entries()];
@@ -390,6 +397,7 @@ function createStore(databaseUrl) {
     getGame,
     saveTournament,
     listTournaments,
+    removeTournament,
     get ready() {
       return ready;
     },

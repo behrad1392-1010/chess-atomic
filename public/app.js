@@ -99,6 +99,9 @@ const ui = {
   createTournamentBtn: $('#createTournamentBtn'),
   tournamentsList: $('#tournamentsList'),
   refreshTournamentsBtn: $('#refreshTournamentsBtn'),
+  adminLoginBox: $('#adminLoginBox'),
+  adminCode: $('#adminCode'),
+  adminLoginBtn: $('#adminLoginBtn'),
   refreshRoomsBtn: $('#refreshRoomsBtn'),
   refreshGamesBtn: $('#refreshGamesBtn'),
 
@@ -162,6 +165,7 @@ const S = {
   pendingActions: [],
   retry: 0,
   retryTimer: null,
+  adminToken: null,
 
   room: null,
   side: null,
@@ -1308,6 +1312,20 @@ function renderTournaments(list) {
     const info = mk('div', 'li-main');
     info.append(mk('div', 'li-title', `${t.name} · ${t.totalPlayers} بازیکن`), mk('div', 'li-sub', t.champion ? `قهرمان: ${t.champion}` : 'در حال برگزاری'));
     head.append(info, mk('span', `tournament-status ${t.status === 'finished' ? 'done' : ''}`, t.status === 'finished' ? 'پایان‌یافته' : 'زنده'));
+    if (S.adminToken) {
+      const del = mk('button', 'btn danger tiny', 'حذف');
+      del.type = 'button';
+      del.addEventListener('click', async () => {
+        if (!confirm(`تورنمنت «${t.name}» حذف شود؟`)) return;
+        try {
+          const res = await fetch(apiUrl(`/api/tournaments/${t.id}`), { method: 'DELETE', headers: { 'x-admin-token': S.adminToken } });
+          if (!res.ok) throw new Error('http ' + res.status);
+          toast('تورنمنت حذف شد.');
+          await loadTournaments();
+        } catch { toast('حذف تورنمنت انجام نشد.', true); }
+      });
+      head.append(del);
+    }
     card.append(head);
     const bracket = mk('div', 'bracket');
     for (let ri = 0; ri < t.rounds.length; ri++) {
@@ -1775,14 +1793,29 @@ function bindEvents() {
   ui.histBack.addEventListener('click', closeReplay);
 
   // tournaments
+  ui.adminLoginBtn?.addEventListener('click', async () => {
+    const code = ui.adminCode.value.trim();
+    if (!code) { toast('کد مدیر را وارد کن.', true); return; }
+    try {
+      const res = await fetch(apiUrl('/api/admin/login'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error('کد اشتباه است.');
+      S.adminToken = data.token;
+      ui.adminLoginBox.hidden = true;
+      ui.tournamentForm.hidden = false;
+      toast('ورود مدیر موفق بود؛ حالا می‌توانی تورنمنت بسازی و حذف کنی.');
+      await loadTournaments();
+    } catch { toast('کد اشتباه است.', true); }
+  });
   ui.tournamentForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!S.adminToken) { toast('اول وارد حالت مدیر شو.', true); return; }
     const names = ui.tournamentPlayers.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
     const count = Number(ui.tournamentCount.value);
     if (names.length !== count || count < 4 || count > 10) { toast(`دقیقاً ${count} اسم وارد کن؛ هر اسم در یک خط.`, true); return; }
     ui.createTournamentBtn.disabled = true;
     try {
-      const res = await fetch(apiUrl('/api/tournaments'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: ui.tournamentName.value.trim(), players: names, timeKey: ui.tournamentTime.value }) });
+      const res = await fetch(apiUrl('/api/tournaments'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-token': S.adminToken }, body: JSON.stringify({ name: ui.tournamentName.value.trim(), players: names, timeKey: ui.tournamentTime.value }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'ساخت تورنمنت انجام نشد.');
       toast('تورنمنت ساخته شد؛ بازیکنان می‌توانند وارد اتاق‌های خود شوند.');

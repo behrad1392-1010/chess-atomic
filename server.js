@@ -123,9 +123,38 @@ function createTournament(raw) {
   store.saveTournament(t.id, t);
   return t;
 }
-app.post('/api/tournaments', (req, res) => {
+/* --- admin auth --- */
+const ADMIN_CODE = process.env.ADMIN_CODE || '60059';
+const adminTokens = new Set();
+function requireAdmin(req, res, next) {
+  const token = String(req.headers['x-admin-token'] || '');
+  if (!token || !adminTokens.has(token)) return res.status(401).json({ error: 'unauthorized' });
+  next();
+}
+app.post('/api/admin/login', (req, res) => {
+  const code = String((req.body && req.body.code) || '');
+  if (code !== ADMIN_CODE) return res.status(401).json({ error: 'bad-code' });
+  const token = crypto.randomBytes(24).toString('hex');
+  adminTokens.add(token);
+  res.json({ token });
+});
+app.post('/api/tournaments', requireAdmin, (req, res) => {
   try { const t = createTournament(req.body || {}); res.status(201).json({ tournament: tournamentSnapshot(t) }); }
   catch (err) { res.status(400).json({ error: err.message || 'bad-tournament' }); }
+});
+app.delete('/api/tournaments/:id', requireAdmin, (req, res) => {
+  const id = String(req.params.id || '').toUpperCase();
+  const t = tournaments.get(id);
+  if (!t) return res.status(404).json({ error: 'not-found' });
+  // close any rooms belonging to this tournament
+  for (const [code, room] of rooms) {
+    if (room.tournament && room.tournament.id === id) {
+      dropRoom(code);
+    }
+  }
+  tournaments.delete(id);
+  store.removeTournament(id);
+  res.json({ ok: true });
 });
 app.get('/api/tournaments', (_req, res) => {
   const list = [...tournaments.values()].sort((a,b)=>b.createdAt-a.createdAt).slice(0,20).map(tournamentSnapshot);
