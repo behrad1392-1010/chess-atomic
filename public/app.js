@@ -102,6 +102,8 @@ const ui = {
   adminLoginBox: $('#adminLoginBox'),
   adminCode: $('#adminCode'),
   adminLoginBtn: $('#adminLoginBtn'),
+  adminActions: $('#adminActions'),
+  clearAllTournamentsBtn: $('#clearAllTournamentsBtn'),
   refreshRoomsBtn: $('#refreshRoomsBtn'),
   refreshGamesBtn: $('#refreshGamesBtn'),
 
@@ -1802,6 +1804,7 @@ function bindEvents() {
       if (!res.ok) throw new Error('کد اشتباه است.');
       S.adminToken = data.token;
       ui.adminLoginBox.hidden = true;
+      ui.adminActions.hidden = false;
       ui.tournamentForm.hidden = false;
       toast('ورود مدیر موفق بود؛ حالا می‌توانی تورنمنت بسازی و حذف کنی.');
       await loadTournaments();
@@ -1824,6 +1827,16 @@ function bindEvents() {
     finally { ui.createTournamentBtn.disabled = false; }
   });
   ui.refreshTournamentsBtn?.addEventListener('click', () => void loadTournaments());
+  ui.clearAllTournamentsBtn?.addEventListener('click', async () => {
+    if (!S.adminToken) { toast('اول وارد حالت مدیر شو.', true); return; }
+    if (!confirm('همه تورنمنت‌ها حذف شوند؟')) return;
+    try {
+      const res = await fetch(apiUrl('/api/tournaments'), { method: 'DELETE', headers: { 'x-admin-token': S.adminToken } });
+      if (!res.ok) throw new Error('http ' + res.status);
+      toast('همه تورنمنت‌ها حذف شدند.');
+      await loadTournaments();
+    } catch { toast('حذف انجام نشد.', true); }
+  });
 
   // room actions
   ui.shareBtn.addEventListener('click', shareRoom);

@@ -156,6 +156,17 @@ app.delete('/api/tournaments/:id', requireAdmin, (req, res) => {
   store.removeTournament(id);
   res.json({ ok: true });
 });
+app.delete('/api/tournaments', requireAdmin, async (_req, res) => {
+  const ids = [...tournaments.keys()];
+  for (const id of ids) {
+    for (const [code, room] of rooms) {
+      if (room.tournament && room.tournament.id === id) dropRoom(code);
+    }
+    tournaments.delete(id);
+    await store.removeTournament(id);
+  }
+  res.json({ ok: true, removed: ids.length });
+});
 app.get('/api/tournaments', (_req, res) => {
   const list = [...tournaments.values()].sort((a,b)=>b.createdAt-a.createdAt).slice(0,20).map(tournamentSnapshot);
   res.set('Cache-Control', 'no-store'); res.json({ tournaments: list });

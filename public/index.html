@@ -188,6 +188,9 @@
           <label class="field"><span class="label">کد مدیر</span><input class="input" id="adminCode" type="password" maxlength="10" placeholder="کد ورود مدیر" autocomplete="off"></label>
           <button class="btn primary" id="adminLoginBtn" type="button">ورود مدیر</button>
         </div>
+        <div id="adminActions" class="admin-actions" hidden>
+          <button class="btn danger" id="clearAllTournamentsBtn" type="button">حذف همه تورنمنت‌ها</button>
+        </div>
         <form id="tournamentForm" class="tournament-form" autocomplete="off" hidden>
           <label class="field"><span class="label">نام تورنمنت</span><input class="input" id="tournamentName" maxlength="32" placeholder="مثلاً جام انرژی اتمی" required></label>
           <label class="field"><span class="label">تعداد بازیکنان</span><select class="input" id="tournamentCount"><option>4</option><option>5</option><option>6</option><option>7</option><option selected>8</option><option>9</option><option>10</option></select></label>
