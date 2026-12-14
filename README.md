@@ -25,6 +25,22 @@ npm start
 
 سپس آدرس <http://localhost:3000> را باز کن. برای تست دو نفره، یک پنجره معمولی و یک پنجره ناشناس (یا دو مرورگر) باز کن.
 
+## تنظیم هوش مصنوعی برای علامت‌گذاری
+
+علامت‌های خودکار (heuristic) همیشه فعال هستند. اگر `OPENROUTER_API_KEY` ست شده باشد، سرویس هم علامت‌های هوش مصنوعی را روی آخرین حرکت اعمال می‌کند (پس از خروجی heuristic).
+
+متغیرهای زیر را می‌توانید تنظیم کنید:
+
+- `OPENROUTER_API_KEY` — کلید OpenRouter (لازم)
+- `OPENROUTER_URL` — آدرس API (پیش‌فرض `https://openrouter.ai/api/v1/chat/completions`)
+- `OPENROUTER_MODEL` — نام مدل (پیش‌فرض `openrouter/free`)
+- `APP_PUBLIC_URL` — برای هدر `HTTP-Referer` در درخواست
+
+مثال:
+```bash
+OPENROUTER_API_KEY=sk-or-v1-... OPENROUTER_MODEL=openrouter/auto node server.js
+```
+
 ## دیتابیس (Neon Postgres)
 
 اتاق‌های بازی و تاریخچه در Postgres ذخیره می‌شوند تا با خواب رفتن یا ری‌استارت سرور Render از بین نروند.

@@ -231,7 +231,7 @@ const IDLE_TTL = 15 * 60 * 1000; // both players gone
 const ANNOTATIONS = new Set(['!!', '!', '?!', '?', '×', '!?', '??', '★']);
 
 const AI_ANNOTATIONS = new Set(['!!', '!', '?', '×', '★']);
-const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const OPENROUTER_URL = process.env.OPENROUTER_URL || 'https://openrouter.ai/api/v1/chat/completions';
 const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'openrouter/free';
 
 // Non-blocking AI review; the local annotator remains the fallback.
